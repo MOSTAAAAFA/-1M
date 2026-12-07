@@ -624,9 +624,10 @@ export default function Navbar() {
                   background: colors.white,
                   borderRadius: radius.sm,
                   transition: transitions.default,
+                  // translate first so the bars meet in the middle, then rotate
                   transform: mobileOpen
-                    ? i === 0 ? 'rotate(45deg) translateY(8.5px)'
-                    : i === 2 ? 'rotate(-45deg) translateY(-8.5px)'
+                    ? i === 0 ? 'translateY(14.5px) rotate(45deg)'
+                    : i === 2 ? 'translateY(-14.5px) rotate(-45deg)'
                     : 'scaleX(0)'
                     : 'none',
                 }}/>
