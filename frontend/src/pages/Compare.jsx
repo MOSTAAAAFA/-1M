@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { cars } from '../data/cars';
 import { useInView } from 'react-intersection-observer';
 import { compactPrice } from '../utils/finance';
 import { SearchIcon } from '../components/icons';
 import Crest1M from '../components/Crest1M';
+import { useApp } from '../context/AppContext';
 
 const SPEC_LABELS = {
   engine: 'Engine',
@@ -204,9 +205,14 @@ function CarCard({ car, isSelected, onToggle, disabled }) {
 }
 
 export default function Compare() {
-  const [selected, setSelected] = useState([]);
+  const { compareList, addToCompare, removeFromCompare } = useApp();
+  const selected = compareList.map(id => cars.find(c => c.id === id)).filter(Boolean);
   const [search, setSearch] = useState('');
   const [comparing, setComparing] = useState(false);
+
+  useEffect(() => {
+    if (comparing && selected.length < 2) setComparing(false);
+  }, [comparing, selected.length]);
 
   const filtered = cars.filter(
     (c) =>
@@ -216,13 +222,13 @@ export default function Compare() {
 
   const toggle = (car) => {
     if (selected.find((s) => s.id === car.id)) {
-      setSelected(selected.filter((s) => s.id !== car.id));
-    } else if (selected.length < MAX_COMPARE) {
-      setSelected([...selected, car]);
+      removeFromCompare(car.id);
+    } else {
+      addToCompare(car);
     }
   };
 
-  const remove = (id) => setSelected(selected.filter((s) => s.id !== id));
+  const remove = (id) => removeFromCompare(id);
 
   return (
     <div

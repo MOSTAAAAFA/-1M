@@ -15,13 +15,14 @@ import { compactPrice } from '../utils/finance';
 import { useSiteSettings } from '../context/SiteSettingsContext';
 import { colors, spacing, radius, typography, transitions, components } from '../styles/designTokens';
 
+
 const HERO_SLIDES = [
-  { carId: 20, headline: 'Chiron', accent: 'Super Sport', sub: 'Absolute power. Absolute art. The ultimate expression of Bugatti performance.' },
-  { carId: 40, headline: 'Aventador', accent: 'Ultimae', sub: 'The final Aventador. The ultimate naturally aspirated V12 masterpiece.' },
-  { carId: 53, headline: 'Spectre', accent: 'Electric Super-Coupé', sub: 'The first fully electric Rolls-Royce, redefining ultra-luxury performance.' },
-  { carId: 32, headline: 'Vantage', accent: 'Roadster', sub: 'Open-air thrills with pure Aston Martin soul and twin-turbo V8 power.' },
-  { carId: 34, headline: 'Revuelto', accent: 'Hybrid V12', sub: 'The next chapter of the raging bull with electrified V12 performance.' },
-  { carId: 41, headline: 'F8', accent: 'Tributo', sub: 'A tribute to the most powerful V8 in Ferrari history.' },
+  { carId: 20, headline: 'Chiron', accent: 'Super Sport', sub: 'Absolute power. Absolute art. The ultimate expression of Bugatti performance.', objectPosition: 'center 52%', image: '/images/hero/bugatti-chiron-8k-7680x5264-17264.jpg' },
+  { carId: 40, headline: 'Aventador', accent: 'Ultimae', sub: 'The final Aventador. The ultimate naturally aspirated V12 masterpiece.', objectPosition: 'center 55%' },
+  { carId: 53, headline: 'Spectre', accent: 'Electric Super-CoupAc', sub: 'The first fully electric Rolls-Royce, redefining ultra-luxury performance.', objectPosition: 'center 52%', image: '/images/hero/rolls-royce-spectre-7680x4320-27776.jpg' },
+  { carId: 32, headline: 'Vantage', accent: 'Roadster', sub: 'Open-air thrills with pure Aston Martin soul and twin-turbo V8 power.', objectPosition: 'center 55%' },
+  { carId: 34, headline: 'Revuelto', accent: 'Hybrid V12', sub: 'The next chapter of the raging bull with electrified V12 performance.', objectPosition: 'center 52%' },
+  { carId: 41, headline: 'F8', accent: 'Tributo', sub: 'A tribute to the most powerful V8 in Ferrari history.', objectPosition: 'center 52%' },
 ];
 
 export default function Home() {
@@ -131,8 +132,8 @@ export default function Home() {
         style={{
           position: 'relative',
           zIndex: 1,
-          height: '100vh',
-          minHeight: 700,
+          height: 'clamp(620px, calc(100svh - 72px), 920px)',
+          minHeight: 560,
           overflow: 'hidden',
           paddingTop: 'var(--nav-offset)', // clears announcement bar + navbar
         }}
@@ -159,8 +160,8 @@ export default function Home() {
         {/* Bottom fade edge - reduced darkness */}
         <div style={{
           position: 'absolute', left: 0, right: 0, bottom: 0,
-          height: '38%',
-          background: 'linear-gradient(to top, #050507 0%, rgba(5,5,7,0.8) 30%, rgba(5,5,7,0.3) 60%, transparent 100%)',
+          height: '34%',
+          background: 'linear-gradient(to top, #050507 0%, rgba(5,5,7,0.72) 28%, rgba(5,5,7,0.18) 62%, transparent 100%)',
           pointerEvents: 'none',
           zIndex: 3,
         }}/>
@@ -175,9 +176,9 @@ export default function Home() {
           position: 'relative',
           zIndex: 5,
           paddingTop: 'var(--nav-offset)',
-          paddingLeft: 28,
+          paddingLeft: 'clamp(16px, 2.8vw, 40px)',
           paddingRight: 28,
-          paddingBottom: 'clamp(104px, 13vh, 140px)',
+          paddingBottom: 'clamp(72px, 9vh, 110px)',
         }}>
           <AnimatePresence mode="wait">
             <motion.div
@@ -327,6 +328,66 @@ export default function Home() {
           </div>
         </div>
 
+        {/* Scroll cue */}
+        <button
+          type="button"
+          className="hero-scroll-cue"
+          data-hover
+          data-no-magnetic
+          onClick={() => {
+            const next = document.getElementById('after-hero');
+            if (!next) return;
+            const navOffset = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--nav-offset'), 10) || 96;
+            const top = next.getBoundingClientRect().top + window.scrollY - navOffset - 8;
+            window.scrollTo({ top: Math.max(0, top), behavior: prefersReducedMotion ? 'auto' : 'smooth' });
+          }}
+          aria-label="Scroll down to explore more"
+          style={{
+            position: 'absolute',
+            left: '50%',
+            bottom: 18,
+            transform: 'translateX(-50%)',
+            zIndex: 8,
+            background: 'rgba(10,10,10,0.38)',
+            border: '1px solid rgba(201,168,76,0.28)',
+            borderRadius: 999,
+            padding: '10px 18px 10px 16px',
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 12,
+            color: 'rgba(240,237,232,0.72)',
+            backdropFilter: 'blur(6px)',
+            WebkitBackdropFilter: 'blur(6px)',
+            boxShadow: 'none',
+          }}
+        >
+          <span style={{
+            fontFamily: 'var(--font-ui)',
+            fontSize: 10,
+            fontWeight: 700,
+            letterSpacing: '2.4px',
+            textTransform: 'uppercase',
+            color: 'rgba(240,237,232,0.88)',
+            whiteSpace: 'nowrap',
+          }}>Scroll to explore</span>
+          <span aria-hidden="true" style={{
+            width: 20,
+            height: 30,
+            borderRadius: 999,
+            border: '1px solid rgba(201,168,76,0.55)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            boxSizing: 'border-box',
+            flexShrink: 0,
+          }}>
+            <svg width="10" height="12" viewBox="0 0 10 12" fill="none" aria-hidden="true">
+              <path d="M5 1v8M2 6.5 5 9.5l3-3" stroke="#E0C46A" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+          </span>
+        </button>
+
         {/* Bottom border/divider - makes the hero end clear and visible */}
         <div style={{
           position: 'absolute',
@@ -340,13 +401,18 @@ export default function Home() {
         }} />
 
         <style>{`
+          .hero-scroll-cue { transition: background-color 0.2s ease, border-color 0.2s ease; }
+          .hero-scroll-cue:hover { background: rgba(10,10,10,0.52) !important; border-color: rgba(201,168,76,0.42) !important; }
+          .hero-scroll-cue:focus-visible { outline: 2px solid rgba(201,168,76,0.7); outline-offset: 3px; }
           @media (max-width: 768px) {
+            .hero-slide-image { object-position: center 45% !important; }
             .hero-content-wrap {
               padding-left: 16px !important;
               padding-right: 16px !important;
-              padding-bottom: 132px !important;
+              padding-bottom: 118px !important;
               align-items: flex-end !important;
             }
+            .hero-scroll-cue { display: none !important; }
             .hero-slide-counter {
               top: auto !important;
               bottom: 20px !important;
@@ -384,7 +450,9 @@ export default function Home() {
       </section>
 
       {/* ══ STATS BAR ══ */}
-      <StatsBar />
+      <div id="after-hero">
+        <StatsBar />
+      </div>
 
       {/* ══ BRAND MARQUEE ══ */}
       <BrandMarquee />
@@ -429,9 +497,9 @@ function HeroBackdrop({ slide, prevSlide, enableKenBurns }) {
       {HERO_SLIDES.map((item, i) => {
         const car = cars.find(c => c.id === item.carId);
         const active = i === slide;
-        const imageSrc = item.carId === 20
+        const imageSrc = item.image || (item.carId === 20
           ? (car?.heroImage || car?.image)
-          : (car?.image || car?.heroImage);
+          : (car?.image || car?.heroImage));
         return (
           <div
             key={item.carId}
@@ -449,11 +517,12 @@ function HeroBackdrop({ slide, prevSlide, enableKenBurns }) {
             <img
               src={imageSrc}
               alt={car ? `${car.brand} ${car.name}` : ''}
+              className="hero-slide-image"
               style={{
                 width: '100%',
                 height: '100%',
                 objectFit: 'cover',
-                objectPosition: 'center',
+                objectPosition: item.objectPosition || 'center 50%',
                 transform: canKenBurns
                   ? (active ? 'scale(1.06)' : 'scale(1.02)')
                   : (active ? 'scale(1.02)' : 'scale(1)'),
