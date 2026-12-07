@@ -466,6 +466,7 @@ export default function Navbar() {
             {/* Sign Up Button */}
             <Link
               to="/register"
+              className="nav-signup"
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -536,7 +537,7 @@ export default function Navbar() {
                 e.currentTarget.style.boxShadow = `0 4px 20px ${colors.goldGlow}, inset 0 1px 0 rgba(255,255,255,0.25)`;
               }}
             >
-              <CartIcon /> GARAGE
+              <CartIcon /> <span className="nav-cart-label">GARAGE</span>
               {cartCount > 0 && (
                 <span style={{
                   position: 'absolute',
@@ -594,7 +595,7 @@ export default function Navbar() {
                 <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
                 <circle cx="12" cy="7" r="4"/>
               </svg>
-              ADMIN
+              <span className="nav-admin-label">ADMIN</span>
             </Link>
 
             {/* Mobile burger */}
@@ -731,7 +732,30 @@ export default function Navbar() {
         .nav-links > a:hover::after {
           transform: scaleX(1);
         }
-        @media (max-width: 1100px) {
+        @media (max-width: 1800px) {
+          /* Laptop widths: the bar used to overflow (1706px of content in a
+             1504px track), which squeezed the logo until "1M MOTORS" ran into
+             the first nav link and clipped the right-hand actions. Every group
+             now keeps its natural width and the least important items step
+             aside instead. */
+          .site-nav > div > a:first-child,
+          .nav-links, .nav-icons, .nav-auth, .nav-cart, .nav-admin { flex-shrink: 0; }
+          .nav-search { flex: 0 1 auto; min-width: 0; }
+          nav.site-nav { padding: 0 32px !important; }
+          .nav-links { gap: 22px !important; }
+          .nav-actions { gap: 6px !important; }
+          .nav-icons, .nav-auth { margin-right: 8px !important; }
+          .nav-search > div { width: 176px !important; }
+          .nav-signup { display: none !important; }
+        }
+        @media (max-width: 1560px) {
+          .nav-search { display: none !important; }
+        }
+        @media (max-width: 1360px) {
+          .nav-cart-label, .nav-admin-label { display: none !important; }
+          .nav-cart, .nav-admin { padding: 10px 14px !important; }
+        }
+        @media (max-width: 1240px) {
           .nav-links, .nav-search { display: none !important; }
           .mobile-burger { display: flex !important; }
           nav.site-nav { padding: 0 20px !important; }
