@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import Brand1M from './Brand1M';
 import API_BASE from '../utils/api';
+import { clearAuthToken } from '../utils/authFetch';
 
 const NAV_GROUPS = [
   {
@@ -114,6 +115,7 @@ export default function AdminLayout({ children }) {
     ['user', 'isAdmin', 'adminToken', 'adminEmail', 'rememberMe'].forEach((key) => {
       localStorage.removeItem(key);
     });
+    clearAuthToken();
 
     navigate('/admin/login', { replace: true });
   };

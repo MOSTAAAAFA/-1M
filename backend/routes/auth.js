@@ -104,6 +104,7 @@ router.post("/register", authLimiter, async (req, res) => {
 
         res.status(201).json({
             message: "User registered successfully",
+            token,
             user: { ...safeUser, role: user.isAdmin ? 'admin' : 'user' }
         });
 
@@ -161,6 +162,7 @@ router.post("/login", authLimiter, async (req, res) => {
 
         res.json({
             message: "Login successful",
+            token,
             user: {
                 ...safeUser,
                 role: user.isAdmin ? 'admin' : 'user'

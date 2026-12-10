@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import Brand1M from '../components/Brand1M';
 import API_BASE from '../utils/api';
+import { setAuthToken } from '../utils/authFetch';
 
 export default function Login() {
   const [formData, setFormData] = useState({
@@ -146,6 +147,7 @@ export default function Login() {
       const data = await response.json();
 
       if (response.ok && data.user) {
+        setAuthToken(data.token);
         localStorage.setItem('user', JSON.stringify(data.user));
 
         if (formData.rememberMe) {

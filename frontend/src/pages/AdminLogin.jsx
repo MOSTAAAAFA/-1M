@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import Brand1M from '../components/Brand1M';
 import API_BASE from '../utils/api';
+import { setAuthToken } from '../utils/authFetch';
 
 export default function AdminLogin() {
   const [formData, setFormData] = useState({
@@ -149,6 +150,9 @@ export default function AdminLogin() {
           return;
         }
 
+        // Store the JWT as a Bearer-token fallback: third-party cookies are
+        // blocked by default in modern browsers when the API is on another site.
+        setAuthToken(data.token);
         localStorage.setItem('user', JSON.stringify(data.user));
 
         if (formData.rememberMe) {
@@ -158,7 +162,7 @@ export default function AdminLogin() {
         // Show success animation
         setShowSuccess(true);
 
-        // Redirect to the admin dashboard once the session cookie is set
+        // Redirect to the admin dashboard once the session is stored
         setTimeout(() => {
           navigate('/admin/dashboard');
         }, 1200);

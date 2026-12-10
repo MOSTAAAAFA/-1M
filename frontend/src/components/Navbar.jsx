@@ -6,6 +6,7 @@ import Brand1M from './Brand1M';
 import Crest1M from './Crest1M';
 import SearchBar from './SearchBar';
 import API_BASE from '../utils/api';
+import { clearAuthToken } from '../utils/authFetch';
 import { useSiteSettings } from '../context/SiteSettingsContext';
 import useFocusTrap from '../hooks/useFocusTrap';
 import { colors, spacing, radius, typography, shadows, transitions } from '../styles/designTokens';
@@ -87,6 +88,7 @@ export default function Navbar() {
       /* ignore */
     }
     localStorage.removeItem('user');
+    clearAuthToken();
     setUser(null);
     setProfileOpen(false);
     navigate('/');

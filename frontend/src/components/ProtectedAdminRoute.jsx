@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Navigate, Link } from 'react-router-dom';
 import API_BASE from '../utils/api';
+import { clearAuthToken } from '../utils/authFetch';
 
 export default function ProtectedAdminRoute({ children }) {
   const [isAuthenticated, setIsAuthenticated] = useState(null);
@@ -56,6 +57,7 @@ export default function ProtectedAdminRoute({ children }) {
           // Token missing/invalid/expired: clear the local session
           localStorage.removeItem('user');
           localStorage.removeItem('isAdmin');
+          clearAuthToken();
           if (!cancelled) setIsAuthenticated(false);
         } else if (response.status === 503) {
           // Database/backend problem: keep the session and let the admin retry
