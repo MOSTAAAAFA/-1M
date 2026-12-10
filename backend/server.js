@@ -25,6 +25,7 @@ const { errorHandler, notFound } = require("./middleware/errorHandler");
 const { chatWithTools } = require("./services/chatService");
 const { limiter, helmet, mongoSanitize, hpp } = require("./middleware/security");
 const logger = require("./utils/logger");
+const { connectDB, ensureDB, isDBConnected, getDBError } = require("./utils/db");
 
 const app = express();
 app.set("trust proxy", 1);
@@ -48,30 +49,58 @@ app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 app.use(cookieParser());
 
-// CORS configuration - restrict in production
-const allowedOrigins = process.env.NODE_ENV === 'production'
-  ? [
-      process.env.FRONTEND_URL,
-      "https://velocitas-ehvt.vercel.app",
-      "https://velocitas-eta.vercel.app",
-      "https://velocitas.vercel.app"
-    ].filter(Boolean)
-  : ["http://localhost:3000", "http://localhost:3001", "http://localhost:5173"];
+// CORS configuration - allow the deployed frontend(s) and local development.
+const parseOrigins = (value) =>
+  String(value || "")
+    .split(",")
+    .map((entry) => entry.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
 
-app.use(cors({
-  origin: function(origin, callback) {
-    if (!origin) return callback(null, true);
-    if (allowedOrigins.includes(origin)) return callback(null, true);
-    // Allow all Vercel preview & production deployments
-    if (origin.endsWith('.vercel.app')) {
-      return callback(null, true);
-    }
-    callback(new Error('Not allowed by CORS'));
-  },
-  methods: ["GET", "POST", "PUT", "DELETE", "PATCH"],
-  allowedHeaders: ["Content-Type", "Authorization"],
-  credentials: true
-}));
+const knownProductionOrigins = [
+  "https://velocitas-ehvt.vercel.app",
+  "https://velocitas-eta.vercel.app",
+  "https://velocitas.vercel.app",
+];
+
+const configuredOrigins = [
+  ...parseOrigins(process.env.FRONTEND_URLS),
+  ...parseOrigins(process.env.FRONTEND_URL),
+];
+
+const allowedOrigins =
+  process.env.NODE_ENV === "production"
+    ? [...new Set([...configuredOrigins, ...knownProductionOrigins])]
+    : [
+        "http://localhost:3000",
+        "http://localhost:3001",
+        "http://localhost:5173",
+        ...configuredOrigins,
+      ];
+
+const isAllowedOrigin = (origin) => {
+  if (!origin) return true; // same-origin / server-to-server / curl
+  if (allowedOrigins.includes(origin)) return true;
+  // Vercel preview deployments: https://<project>-<hash>-<team>.vercel.app
+  if (/^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin)) return true;
+  if (process.env.NODE_ENV !== "production" && /^http:\/\/localhost(:\d+)?$/.test(origin)) {
+    return true;
+  }
+  return false;
+};
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      // Answer with `false` instead of throwing so the API only omits the CORS
+      // headers; throwing here would surface as a misleading 500 error.
+      callback(null, isAllowedOrigin(origin));
+    },
+    methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
+    credentials: true,
+    maxAge: 86400,
+  })
+);
 
 // Express 5 exposes req.query as a getter-only property, so the stock
 // express-mongo-sanitize middleware (`req.query = ...`) throws a TypeError
@@ -104,6 +133,30 @@ app.use(sanitizeRequest);
 // Prevent HTTP Parameter Pollution
 app.use(hpp());
 
+// Health check (registered before the global API limiter and the DB guard).
+app.get(["/api/health", "/api/v1/health"], async (req, res) => {
+  if (!isDBConnected()) {
+    try {
+      await connectDB();
+    } catch (err) {
+      // Reported through getDBError() below
+    }
+  }
+
+  const dbConnected = isDBConnected();
+  res.status(dbConnected ? 200 : 503).json({
+    status: dbConnected ? "healthy" : "degraded",
+    version: "1.0.0",
+    environment: process.env.NODE_ENV || "development",
+    mongodb: dbConnected ? "connected" : "disconnected",
+    dbError: getDBError(),
+    hasMongoUri: Boolean(process.env.MONGO_URI),
+    hasJwtSecret: Boolean(process.env.JWT_SECRET),
+    timestamp: new Date().toISOString(),
+    uptime: process.uptime(),
+  });
+});
+
 // Rate limiting
 app.use("/api/", limiter);
 
@@ -116,26 +169,23 @@ if (process.env.NODE_ENV === "development") {
   }));
 }
 
-// 🟢 Serve static HTML file
-app.use(express.static(__dirname));
-
-// 🟢 API Routes - v1
-app.use("/api/v1/auth", authRoutes);
-app.use("/api/v1/orders", orderRoutes);
-app.use("/api/v1/products", productRoutes);
-app.use("/api/v1/reviews", reviewRoutes);
-app.use("/api/v1/wishlist", wishlistRoutes);
-app.use("/api/v1/loyalty", loyaltyRoutes);
-app.use("/api/v1/activities", activityRoutes);
-app.use("/api/v1/settings", settingsRoutes);
-app.use("/api/v1/admin", adminRoutes);
+// API Routes - v1
+app.use("/api/v1/auth", ensureDB, authRoutes);
+app.use("/api/v1/orders", ensureDB, orderRoutes);
+app.use("/api/v1/products", ensureDB, productRoutes);
+app.use("/api/v1/reviews", ensureDB, reviewRoutes);
+app.use("/api/v1/wishlist", ensureDB, wishlistRoutes);
+app.use("/api/v1/loyalty", ensureDB, loyaltyRoutes);
+app.use("/api/v1/activities", ensureDB, activityRoutes);
+app.use("/api/v1/settings", ensureDB, settingsRoutes);
+app.use("/api/v1/admin", ensureDB, adminRoutes);
 app.use("/api/v1", ttsRoutes);
 app.use("/api/v1", voiceRoutes);
 
 // Keep backward compatibility
-app.use("/api/auth", authRoutes);
-app.use("/api/orders", orderRoutes);
-app.use("/api/products", productRoutes);
+app.use("/api/auth", ensureDB, authRoutes);
+app.use("/api/orders", ensureDB, orderRoutes);
+app.use("/api/products", ensureDB, productRoutes);
 
 // 🤖 AI Chat Route
 app.post("/api/chat", async (req, res) => {
@@ -154,19 +204,9 @@ app.post("/api/chat", async (req, res) => {
   }
 });
 
-// 🟢 Health check
+// 🟢 Root + health check
 app.get("/", (req, res) => {
   res.json({ status: "API WORKING 🚀", version: "1.0.0" });
-});
-
-app.get("/api/health", (req, res) => {
-  res.json({
-    status: "healthy",
-    timestamp: new Date().toISOString(),
-    uptime: process.uptime(),
-    environment: process.env.NODE_ENV,
-    mongodb: mongoose.connection.readyState === 1 ? "connected" : "disconnected"
-  });
 });
 
 // 404 handler
@@ -175,20 +215,10 @@ app.use(notFound);
 // Error handler (must be last)
 app.use(errorHandler);
 
-// 🟢 MongoDB with options
-mongoose.connect(process.env.MONGO_URI, {
-  maxPoolSize: 10,
-  serverSelectionTimeoutMS: 5000,
-  socketTimeoutMS: 45000,
-})
-  .then(() => {
-    console.log("MongoDB Connected ✅");
-    logger.info("MongoDB Connected successfully");
-  })
-  .catch(err => {
-    console.error("MongoDB Error ❌:", err.message);
-    logger.error("MongoDB Connection Error:", err);
-  });
+// 🟢 Connect to MongoDB once per instance (reused across serverless invocations)
+connectDB().catch((err) => {
+  console.error("MongoDB Error ❌:", err.message);
+});
 
 // Handle MongoDB connection errors after initial connection
 mongoose.connection.on("error", (err) => {

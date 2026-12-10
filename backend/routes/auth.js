@@ -5,6 +5,8 @@ const User = require("../models/User");
 
 const authMiddleware = require("../middleware/authMiddleware");
 const { authLimiter } = require("../middleware/security");
+const { cookieOptions, clearCookieOptions } = require("../utils/cookies");
+const { isDBConnected } = require("../utils/db");
 
 const router = express.Router();
 
@@ -21,21 +23,24 @@ router.get("/test", (req, res) => {
 // Register (NOW SAVING TO DB)
 router.post("/register", authLimiter, async (req, res) => {
     try {
-        const { name, email, password, phone } = req.body;
+        const { name, email, password, phone } = req.body || {};
+        const cleanName = String(name || "").trim();
+        const cleanEmail = String(email || "").trim().toLowerCase();
+        const cleanPhone = String(phone || "").trim();
 
         // Validation
-        if (!name || !email || !password) {
+        if (!cleanName || !cleanEmail || !password) {
             return res.status(400).json({ message: "All fields are required" });
         }
 
         // Email format validation
         const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-        if (!emailRegex.test(email)) {
+        if (!emailRegex.test(cleanEmail)) {
             return res.status(400).json({ message: "Invalid email format" });
         }
 
         // Email length validation
-        if (email.length > 254) {
+        if (cleanEmail.length > 254) {
             return res.status(400).json({ message: "Email is too long" });
         }
 
@@ -61,16 +66,16 @@ router.post("/register", authLimiter, async (req, res) => {
         }
 
         // Name validation
-        if (name.length < 2 || name.length > 100) {
+        if (cleanName.length < 2 || cleanName.length > 100) {
             return res.status(400).json({ message: "Name must be between 2 and 100 characters" });
         }
 
         // Phone validation (if provided)
-        if (phone && phone.length > 20) {
+        if (cleanPhone && cleanPhone.length > 20) {
             return res.status(400).json({ message: "Phone number is too long" });
         }
 
-        const existingUser = await User.findOne({ email });
+        const existingUser = await User.findOne({ email: cleanEmail });
         if (existingUser) {
             return res.status(400).json({ message: "Email already exists" });
         }
@@ -78,10 +83,10 @@ router.post("/register", authLimiter, async (req, res) => {
         const hashedPassword = await bcrypt.hash(password, 12);
 
         const user = await User.create({
-            name,
-            email,
+            name: cleanName,
+            email: cleanEmail,
             password: hashedPassword,
-            phone: phone || ''
+            phone: cleanPhone
         });
 
         // Generate token
@@ -92,23 +97,25 @@ router.post("/register", authLimiter, async (req, res) => {
         );
 
         // Set httpOnly cookie for secure token storage
-        res.cookie('auth_token', token, {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === 'production',
-            sameSite: 'strict',
-            maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
-        });
+        res.cookie('auth_token', token, cookieOptions());
 
         // Return user without password
         const { password: _, ...safeUser } = user._doc;
 
         res.status(201).json({
             message: "User registered successfully",
-            user: safeUser
+            user: { ...safeUser, role: user.isAdmin ? 'admin' : 'user' }
         });
 
     } catch (err) {
-        console.error('Registration error:', err);
+        console.error('Registration error:', err.message);
+        if (!isDBConnected()) {
+            return res.status(503).json({
+                success: false,
+                code: "DB_UNAVAILABLE",
+                message: "Database is temporarily unavailable. Please try again in a moment."
+            });
+        }
         res.status(500).json({ message: "Registration failed. Please try again." });
     }
 });
@@ -116,9 +123,21 @@ router.post("/register", authLimiter, async (req, res) => {
 // Login (NOW CHECKING DB)
 router.post("/login", authLimiter, async (req, res) => {
     try {
-        const { email, password } = req.body;
+        const { email, password } = req.body || {};
 
-        const user = await User.findOne({ email });
+        if (!email || !password) {
+            return res.status(400).json({ message: "Email and password are required" });
+        }
+
+        if (!isDBConnected()) {
+            return res.status(503).json({
+                success: false,
+                code: "DB_UNAVAILABLE",
+                message: "Database is temporarily unavailable. Please try again in a moment."
+            });
+        }
+
+        const user = await User.findOne({ email: String(email).trim().toLowerCase() });
         if (!user) {
             return res.status(400).json({ message: "Invalid email or password" });
         }
@@ -135,12 +154,7 @@ router.post("/login", authLimiter, async (req, res) => {
         );
 
         // Set httpOnly cookie for secure token storage
-        res.cookie('auth_token', token, {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === 'production',
-            sameSite: 'strict',
-            maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
-        });
+        res.cookie('auth_token', token, cookieOptions());
 
         // Return user without password and add role field
         const { password: _, ...safeUser } = user._doc;
@@ -154,7 +168,14 @@ router.post("/login", authLimiter, async (req, res) => {
         });
 
     } catch (err) {
-        console.error('Login error:', err);
+        console.error('Login error:', err.message);
+        if (!isDBConnected()) {
+            return res.status(503).json({
+                success: false,
+                code: "DB_UNAVAILABLE",
+                message: "Database is temporarily unavailable. Please try again in a moment."
+            });
+        }
         res.status(500).json({ message: "Login failed. Please try again." });
     }
 });
@@ -177,11 +198,7 @@ router.get("/profile", authMiddleware, async (req, res) => {
 
 // Logout - Clear httpOnly cookie
 router.post("/logout", (req, res) => {
-    res.clearCookie('auth_token', {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'strict'
-    });
+    res.clearCookie('auth_token', clearCookieOptions());
     res.json({ message: "Logged out successfully" });
 });
 

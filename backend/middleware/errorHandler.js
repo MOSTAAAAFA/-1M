@@ -14,6 +14,29 @@ const errorHandler = (err, req, res, next) => {
     ip: req.ip,
   });
 
+  // Malformed JSON body (body-parser)
+  if (err.type === "entity.parse.failed") {
+    return res.status(400).json({ success: false, error: "Invalid JSON body" });
+  }
+
+  // Database connectivity errors should be a 503, not a generic 500
+  const dbErrorNames = [
+    "MongooseServerSelectionError",
+    "MongooseTimeoutError",
+    "MongoServerSelectionError",
+    "MongoNetworkError",
+    "MongoNotConnectedError",
+  ];
+  if (
+    dbErrorNames.includes(err.name) ||
+    /buffering timed out|failed to connect to server|connection .* closed/i.test(err.message || "")
+  ) {
+    error = {
+      statusCode: 503,
+      message: "Database is temporarily unavailable. Please try again in a moment.",
+    };
+  }
+
   // Mongoose bad ObjectId
   if (err.name === 'CastError') {
     const message = 'Resource not found';
@@ -58,7 +81,7 @@ const asyncHandler = fn => (req, res, next) => {
 // Not found handler
 const notFound = (req, res, next) => {
   const error = new Error(`Not Found - ${req.originalUrl}`);
-  res.status(404);
+  error.statusCode = 404;
   next(error);
 };
 

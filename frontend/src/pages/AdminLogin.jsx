@@ -132,9 +132,23 @@ export default function AdminLogin() {
         }),
       });
 
-      const data = await response.json();
+      let data = {};
+      try {
+        data = await response.json();
+      } catch (parseError) {
+        console.warn('Login response was not JSON:', parseError);
+      }
 
       if (response.ok && data.user) {
+        const isAdmin = data.user.role === 'admin' || data.user.isAdmin === true;
+
+        if (!isAdmin) {
+          setServerError('This account does not have admin access. Please sign in with an admin account.');
+          setShakeError(true);
+          setTimeout(() => setShakeError(false), 500);
+          return;
+        }
+
         localStorage.setItem('user', JSON.stringify(data.user));
 
         if (formData.rememberMe) {
@@ -144,16 +158,27 @@ export default function AdminLogin() {
         // Show success animation
         setShowSuccess(true);
 
-        // Redirect based on role
+        // Redirect to the admin dashboard once the session cookie is set
         setTimeout(() => {
-          if (data.user.role === 'admin' || data.user.isAdmin === true) {
-            navigate('/admin/dashboard');
-          } else {
-            navigate('/');
-          }
-        }, 1500);
+          navigate('/admin/dashboard');
+        }, 1200);
       } else {
-        setServerError(data.message || 'Invalid credentials. Please try again.');
+        const apiMessage = data.message
+          || (typeof data.error === 'string' ? data.error : data.error?.message);
+
+        let message;
+        if (response.status === 503) {
+          message = 'The server cannot reach its database right now. Please try again in a minute.';
+        } else if (response.status === 429) {
+          message = 'Too many login attempts. Please wait 15 minutes and try again.';
+        } else if (response.status === 401 || response.status === 403) {
+          message = apiMessage || 'You are not allowed to access the admin panel.';
+        } else {
+          message = apiMessage || `Login failed (HTTP ${response.status}). Please try again.`;
+        }
+
+        console.error('Admin login failed:', response.status, data);
+        setServerError(message);
         setShakeError(true);
         setTimeout(() => setShakeError(false), 500);
       }
