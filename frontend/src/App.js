@@ -402,9 +402,6 @@ function AnimatedRoutes() {
       <ScrollToTop />
       <FilmGrain />
 
-      {/* Custom Cursor - works everywhere */}
-      <CustomCursor />
-
       {/* Skip to main content link for accessibility */}
       <a href="#main-content" className="skip-to-content">
         Skip to main content
@@ -413,6 +410,7 @@ function AnimatedRoutes() {
       {/* Public site components - only render if NOT on admin route */}
       {!isAdminRoute && (
         <>
+          <CustomCursor />
           <ScrollProgressBar />
           <Navbar />
           <CartSidebar />
