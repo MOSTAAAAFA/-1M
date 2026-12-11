@@ -8,7 +8,9 @@
 const mongoose = require("mongoose");
 const logger = require("./logger");
 
-const RETRY_AFTER_MS = 15000;
+const RETRY_AFTER_MS = 3000;
+const MAX_CONNECT_ATTEMPTS = 2;
+const RETRY_DELAY_MS = 500;
 
 const cache =
   global.__mongoCache ||
@@ -20,8 +22,8 @@ const cache =
 
 const connectionOptions = {
   maxPoolSize: 10,
-  serverSelectionTimeoutMS: 8000,
-  connectTimeoutMS: 8000,
+  serverSelectionTimeoutMS: 6000,
+  connectTimeoutMS: 6000,
   socketTimeoutMS: 45000,
   // Fail fast instead of buffering commands for 10s when the DB is down.
   bufferCommands: false,
@@ -48,27 +50,46 @@ async function connectDB() {
     throw err;
   }
 
-  // Do not hammer Atlas on every request while it is unreachable.
+  // Do not hammer Atlas on every request while it is unreachable, but recover
+  // quickly: a short cooldown means a single transient timeout cannot lock the
+  // whole API out of the database for the next customer.
   if (cache.error && Date.now() - cache.failedAt < RETRY_AFTER_MS) {
     throw cache.error;
   }
 
   if (!cache.promise) {
-    cache.promise = mongoose
-      .connect(process.env.MONGO_URI, connectionOptions)
-      .then((instance) => {
-        cache.error = null;
-        cache.failedAt = 0;
-        logger.info("MongoDB connected");
-        return instance.connection;
-      })
-      .catch((err) => {
-        cache.error = err;
-        cache.failedAt = Date.now();
-        cache.promise = null;
-        logger.error(`MongoDB connection failed: ${err.message}`);
-        throw err;
-      });
+    cache.promise = (async () => {
+      let lastError = null;
+
+      // Serverless cold starts occasionally lose the first TCP/TLS handshake to
+      // Atlas (especially across regions). One quick retry turns that into a
+      // slightly slower request instead of a 503 for the user.
+      for (let attempt = 1; attempt <= MAX_CONNECT_ATTEMPTS; attempt += 1) {
+        try {
+          const instance = await mongoose.connect(
+            process.env.MONGO_URI,
+            connectionOptions
+          );
+          cache.error = null;
+          cache.failedAt = 0;
+          logger.info("MongoDB connected");
+          return instance.connection;
+        } catch (err) {
+          lastError = err;
+          logger.error(
+            `MongoDB connection attempt ${attempt}/${MAX_CONNECT_ATTEMPTS} failed: ${err.message}`
+          );
+          if (attempt < MAX_CONNECT_ATTEMPTS) {
+            await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+          }
+        }
+      }
+
+      cache.error = lastError;
+      cache.failedAt = Date.now();
+      cache.promise = null;
+      throw lastError;
+    })();
   }
 
   return cache.promise;

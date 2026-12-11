@@ -822,16 +822,23 @@ function RevenueChart({ data }) {
     );
   }
 
-  const maxRevenue = Math.max(...data.map(d => d.revenue || 0));
+  // A chart needs a divisor that is never zero: `Math.max` of an empty list is
+  // -Infinity and a single point divides by (length - 1) = 0, both of which
+  // produced `NaN` coordinates and broke the SVG in the console.
+  const maxRevenue = Math.max(...data.map(d => Number(d.revenue) || 0), 1);
   const width = 100;
   const height = 200;
   const padding = 20;
+  const xFor = (i) => (
+    data.length === 1
+      ? padding + (width - 2 * padding) / 2
+      : (i / (data.length - 1)) * (width - 2 * padding) + padding
+  );
+  const yFor = (revenue) => (
+    height - (((Number(revenue) || 0) / maxRevenue) * (height - 2 * padding) + padding)
+  );
 
-  const points = data.map((d, i) => {
-    const x = (i / (data.length - 1)) * (width - 2 * padding) + padding;
-    const y = height - ((d.revenue / maxRevenue) * (height - 2 * padding) + padding);
-    return `${x},${y}`;
-  }).join(' ');
+  const points = data.map((d, i) => `${xFor(i)},${yFor(d.revenue)}`).join(' ');
 
   return (
     <div style={{ position: 'relative' }}>
@@ -868,8 +875,8 @@ function RevenueChart({ data }) {
         />
 
         {data.map((d, i) => {
-          const x = (i / (data.length - 1)) * (width - 2 * padding) + padding;
-          const y = height - ((d.revenue / maxRevenue) * (height - 2 * padding) + padding);
+          const x = xFor(i);
+          const y = yFor(d.revenue);
           return (
             <motion.circle
               key={i}
