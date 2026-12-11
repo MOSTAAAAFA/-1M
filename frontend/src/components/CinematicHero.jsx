@@ -118,7 +118,7 @@ export default function CinematicHero() {
           }}
         >
           <source
-            src="/videos/Porsche GT3RS 991.2 Mountain Road Cinematic 4K_2160p.mp4"
+            src="/videos/porsche-gt3rs-1080.mp4"
             type="video/mp4"
           />
         </video>

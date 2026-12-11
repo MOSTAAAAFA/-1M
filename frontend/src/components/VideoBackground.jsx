@@ -14,15 +14,15 @@ export default function VideoBackground() {
 
   const videos = [
     {
-      src: '/videos/Porsche GT3RS 991.2 Mountain Road Cinematic 4K_2160p.mp4',
+      src: '/videos/porsche-gt3rs-1080.mp4',
       startTime: 0,
-      endTime: 103, // 1:43
+      endTime: 35,
       name: 'Porsche GT3RS'
     },
     {
-      src: '/videos/Rolls-Royce Introduces Spectre_ The World\'s First Ultra-Luxury Electric Super Coupé_1440p.mp4',
+      src: '/videos/rolls-spectre-1080.mp4',
       startTime: 3,
-      endTime: 59,
+      endTime: 44,
       name: 'Rolls-Royce Spectre'
     }
   ];

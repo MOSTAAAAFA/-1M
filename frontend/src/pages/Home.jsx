@@ -943,77 +943,77 @@ function BrandsSection() {
       count: cars.filter(c => c.brand === 'Mercedes-AMG').length,
       color: '#00ADEF',
       glow: 'rgba(0, 173, 239, 0.6)',
-      logo: 'https://logos-world.net/wp-content/uploads/2020/05/Mercedes-Benz-Logo.png'
+      logo: '/logos/mercedes.png'
     },
     {
       name: 'McLaren',
       count: cars.filter(c => c.brand === 'McLaren').length,
       color: '#FF8000',
       glow: 'rgba(255, 128, 0, 0.6)',
-      logo: 'https://pngimg.com/uploads/Mclaren/Mclaren_PNG49.png'
+      logo: '/logos/mclaren.png'
     },
     {
       name: 'Aston Martin',
       count: cars.filter(c => c.brand === 'Aston Martin').length,
       color: '#00563F',
       glow: 'rgba(0, 86, 63, 0.6)',
-      logo: 'https://crystalpng.com/wp-content/uploads/2025/08/Aston-Martin-01-1024x1024.png'
+      logo: '/logos/aston-martin.png'
     },
     {
       name: 'Bugatti',
       count: cars.filter(c => c.brand === 'Bugatti').length,
       color: '#BE0032',
       glow: 'rgba(190, 0, 50, 0.6)',
-      logo: 'https://ymimg1.b8cdn.com/uploads/car_make/35/logo/Bugatti_logo.png'
+      logo: '/logos/bugatti.png'
     },
     {
       name: 'Audi',
       count: cars.filter(c => c.brand === 'Audi').length,
       color: '#BB0A30',
       glow: 'rgba(187, 10, 48, 0.6)',
-      logo: 'https://www.pngmart.com/files/10/Audi-Logo-PNG-Photos.png'
+      logo: '/logos/audi.png'
     },
     {
       name: 'Bentley',
       count: cars.filter(c => c.brand === 'Bentley').length,
       color: '#00563F',
       glow: 'rgba(0, 86, 63, 0.6)',
-      logo: 'https://www.bentleypasadena.com/wp-content/themes/DealerInspireDealerTheme/images/bentley-pasadena-logo-mobile.png'
+      logo: '/logos/bentley.png'
     },
     {
       name: 'Chevrolet',
       count: cars.filter(c => c.brand === 'Chevrolet').length,
       color: '#C8A961',
       glow: 'rgba(200, 169, 97, 0.6)',
-      logo: 'https://th.bing.com/th/id/R.3d628918cedb81b90391f2aa20fd6008?rik=VWpAojifrAwHTg&pid=ImgRaw&r=0'
+      logo: '/logos/chevrolet.png'
     },
     {
       name: 'Ford',
       count: cars.filter(c => c.brand === 'Ford').length,
       color: '#003478',
       glow: 'rgba(0, 52, 120, 0.6)',
-      logo: 'https://th.bing.com/th/id/R.2fea7d1453f54ff356ddf31e3e589d30?rik=uA7s9mxzm0dkhA&pid=ImgRaw&r=0'
+      logo: '/logos/ford.png'
     },
     {
       name: 'Toyota',
       count: cars.filter(c => c.brand === 'Toyota').length,
       color: '#EB0A1E',
       glow: 'rgba(235, 10, 30, 0.6)',
-      logo: 'https://pngtemplates.com/storage/101599/thumb_Toyota-PNG-Pic.webp'
+      logo: '/logos/toyota.png'
     },
     {
       name: 'Honda',
       count: cars.filter(c => c.brand === 'Honda').length,
       color: '#CC0000',
       glow: 'rgba(204, 0, 0, 0.6)',
-      logo: 'https://www.pngall.com/wp-content/uploads/13/Honda-Logo.png'
+      logo: '/logos/honda.png'
     },
     {
       name: 'Lotus',
       count: cars.filter(c => c.brand === 'Lotus').length,
       color: '#FFD700',
       glow: 'rgba(255, 215, 0, 0.6)',
-      logo: 'https://th.bing.com/th/id/R.7641ad8781a6a6bb31adafdecb36792e?rik=x7JDjKlg5rg%2bNw&pid=ImgRaw&r=0'
+      logo: '/logos/lotus.png'
     },
   ].filter(brand => brand.count > 0); // Only show brands with cars
 
