@@ -1088,8 +1088,8 @@ function BrandsSection() {
                 key={brand.name}
                 style={{
                   opacity: visible ? 1 : 0,
-                  transform: visible ? 'none' : 'translateY(20px)',
-                  transition: `all 0.7s ${i * 0.15}s var(--ease-out)`,
+                  transform: visible ? 'none' : 'translateY(12px)',
+                  transition: `opacity 400ms ease ${Math.min(i * 60, 300)}ms, transform 400ms ease ${Math.min(i * 60, 300)}ms`,
                   textAlign: 'center',
                   position: 'relative',
                   cursor: 'pointer',
@@ -1130,44 +1130,29 @@ function BrandsSection() {
                       mixBlendMode: 'normal',
                       filter: isLit
                         ? clickedBrand === brand.name
-                          ? 'brightness(1.8) saturate(1.6) drop-shadow(0 0 20px currentColor)'
+                          ? 'brightness(1.7) saturate(1.4) drop-shadow(0 0 12px currentColor)'
                           : hoveredBrand === brand.name
-                          ? 'brightness(1.6) saturate(1.5) drop-shadow(0 0 15px currentColor)'
-                          : 'brightness(1.3) saturate(1.2)'
+                          ? 'brightness(1.5) saturate(1.3) drop-shadow(0 0 8px currentColor)'
+                          : 'brightness(1.25) saturate(1.15)'
                         : 'grayscale(100%) brightness(0.5) opacity(0.6)',
-                      transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+                      transition: 'filter 200ms ease, transform 200ms ease',
                       transform: clickedBrand === brand.name
-                        ? 'scale(1.3) rotate(5deg)'
+                        ? 'scale(1.1)'
                         : hoveredBrand === brand.name
-                        ? 'scale(1.25) translateY(-5px)'
+                        ? 'scale(1.07) translateY(-3px)'
                         : isLit
-                        ? 'scale(1.15)'
+                        ? 'scale(1.03)'
                         : 'scale(1)',
-                      animation: brand.name === 'BMW' && hoveredBrand === 'BMW' ? 'spinBMW 2s linear infinite' :
-                                 allLit && !clickedBrand && !hoveredBrand ? 'glowPulse 2s ease-in-out infinite' : 'none',
                       userSelect: 'none',
                       WebkitUserSelect: 'none',
                       WebkitTouchCallout: 'none',
                     }}
                     onError={(e) => {
                       e.currentTarget.onerror = null;
-                      e.currentTarget.src = `https://placehold.co/120x120/111117/C9A84C?text=${encodeURIComponent(brand.name)}`;
+                      e.currentTarget.src = '/logos/1m-mark.svg';
                     }}
                   />
 
-                  {/* Hover Glow Effect */}
-                  {hoveredBrand === brand.name && (
-                    <div style={{
-                      position: 'absolute',
-                      inset: -20,
-                      borderRadius: '50%',
-                      background: `radial-gradient(circle, ${brand.glow.replace('0.6', '0.4')} 0%, ${brand.glow.replace('0.6', '0.2')} 90%, transparent 70%)`,
-                      filter: 'blur(20px)',
-                      animation: 'hoverGlowPulse 1s ease-in-out infinite',
-                      pointerEvents: 'none',
-                      zIndex: -1,
-                    }}/>
-                  )}
                 </div>
 
                 </div>
@@ -1177,35 +1162,6 @@ function BrandsSection() {
       </div>
 
       <style>{`
-        @keyframes spinBMW {
-          0% {
-            transform: scale(1.15) rotate(0deg);
-          }
-          100% {
-            transform: scale(1.15) rotate(360deg);
-          }
-        }
-
-        @keyframes hoverGlowPulse {
-          0%, 100% {
-            opacity: 1;
-            transform: scale(1);
-          }
-          50% {
-            opacity: 0.7;
-            transform: scale(1.15);
-          }
-        }
-
-        @keyframes glowPulse {
-          0%, 100% {
-            filter: brightness(1.3) saturate(1.2);
-          }
-          50% {
-            filter: brightness(1.5) saturate(1.4);
-          }
-        }
-
         @keyframes textGlow {
           0%, 100% {
             opacity: 1;

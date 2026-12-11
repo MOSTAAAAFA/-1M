@@ -2,36 +2,27 @@
 // 1M MOTORS — CANONICAL CAR CARD
 //
 // This is the ONE card used for every car in the product: the home featured
-// rail, the /cars catalogue grid, and /favorites. It replaces four parallel
-// implementations (Cars.jsx inline CarCard, Home.jsx MiniCard, AnimatedCard,
-// and pages/EnhancedCarCard.jsx which was written and never imported), which
-// is why listings previously looked like four different products.
+// rail, the /cars catalogue grid, /favorites and /compare.
 //
 // Interaction model — the "stretched link":
 //   The card is not itself a button. The title renders a real <Link> whose
 //   ::after is stretched over the whole card, so the entire surface is
 //   clickable and the link is properly focusable and announced as a link.
-//   Nested controls (favorite, add to garage) sit above it via z-index and
-//   stopPropagation. This keeps the markup valid — nesting <button> inside
-//   <a> is invalid HTML and breaks keyboard/screen-reader behaviour.
+//   Nested controls (favorite, compare, add to garage) sit above it via
+//   z-index. This keeps the markup valid — nesting <button> inside <a> is
+//   invalid HTML and breaks keyboard/screen-reader behaviour.
 //
-// hideDetails: drops the "View Details" link. The stretched link still makes
-//   the whole card open the car, so the only thing this changes is whether a
-//   redundant second control is drawn. /cars passes it; home and /favorites
-//   keep it.
-// Motion budget:
-//   - Tilt/spotlight use Framer motion values + springs (compositor only).
-//   - Pointer tracking writes CSS custom properties straight to the DOM node
-//     (--gx/--gy) so the glow follows the cursor with zero React re-renders.
-//   - Both are gated on prefers-reduced-motion and on a fine pointer, and are
-//     additionally neutralised by MotionConfig reducedMotion="user".
-//   - On a grid of 60+ cars the layout animation is disabled (layout={false})
-//     to avoid measuring every card on filter changes.
+// Motion budget — deliberately small:
+//   - One quick fade/slide on mount. No perpetual animation, no stagger that
+//     makes a 60-card grid ripple.
+//   - Hover is a border, a soft shadow and a 3% image zoom. No tilt, no
+//     spotlight, no travelling sweep: those read as a demo, not a storefront.
+//   - Every hover effect is gated on a fine pointer and disabled under
+//     prefers-reduced-motion (see car-card.css).
 // ═══════════════════════════════════════════════════════════════════════════
 
-import React, { useRef, useState, useCallback, memo } from 'react';
+import React, { memo } from 'react';
 import { Link } from 'react-router-dom';
-import { motion, useMotionValue, useSpring, useTransform, useReducedMotion } from 'framer-motion';
 import { useApp } from '../context/AppContext';
 import OptimizedImage from './OptimizedImage';
 import { compactPrice } from '../utils/finance';
@@ -55,56 +46,17 @@ const CompareIcon = ({ active }) => (
 );
 
 // ── Shared stat pill: label above value, the way a spec sheet reads ──────────
-const SpecPill = ({ label, value, active }) => (
-  <div className="car-spec" data-active={active || undefined}>
+const SpecPill = ({ label, value }) => (
+  <div className="car-spec">
     <p className="car-spec-label">{label}</p>
     <p className="car-spec-value">{value}</p>
   </div>
 );
 
 function CarCard({ car, index = 0, priority = false, hideDetails = false }) {
-  const cardRef = useRef(null);
-  const [hovered, setHovered] = useState(false);
-  const reduced = useReducedMotion();
-
   const { addToCart, toggleFavorite, isFavorite, addToCompare, removeFromCompare, isInCompare } = useApp();
   const fav = isFavorite(car.id);
   const inCompare = isInCompare(car.id);
-
-  // Fine pointer + no reduced motion are required for tilt. Coarse pointers
-  // (touch) would get a sticky tilt with no pointer to drive it back to centre.
-  const canTilt = !reduced && typeof window !== 'undefined'
-    ? window.matchMedia('(hover: hover) and (pointer: fine)').matches
-    : false;
-
-  const mx = useMotionValue(0);
-  const my = useMotionValue(0);
-  const rotateX = useSpring(useTransform(my, [-0.5, 0.5], canTilt ? [4, -4] : [0, 0]), { stiffness: 150, damping: 20 });
-  const rotateY = useSpring(useTransform(mx, [-0.5, 0.5], canTilt ? [-4, 4] : [0, 0]), { stiffness: 150, damping: 20 });
-  const lift = useSpring(hovered ? 1.015 : 1, { stiffness: 220, damping: 22 });
-
-  // Pointer position is written to CSS vars on the node itself. No setState, so
-  // moving across a card of 60 costs one style write per frame, not a render.
-  const onMove = useCallback((e) => {
-    const el = cardRef.current;
-    if (!el || !canTilt) return;
-    const r = el.getBoundingClientRect();
-    el.style.setProperty('--gx', `${((e.clientX - r.left) / r.width) * 100}%`);
-    el.style.setProperty('--gy', `${((e.clientY - r.top) / r.height) * 100}%`);
-    mx.set((e.clientX - r.left) / r.width - 0.5);
-    my.set((e.clientY - r.top) / r.height - 0.5);
-  }, [canTilt, mx, my]);
-
-  const onEnter = useCallback(() => setHovered(true), []);
-  const onLeave = useCallback(() => {
-    setHovered(false);
-    mx.set(0);
-    my.set(0);
-    if (cardRef.current) {
-      cardRef.current.style.setProperty('--gx', '50%');
-      cardRef.current.style.setProperty('--gy', '50%');
-    }
-  }, [mx, my]);
 
   const specs = [
     { l: 'Power', v: car.specs?.horsepower || car.horsepower || '—' },
@@ -112,19 +64,11 @@ function CarCard({ car, index = 0, priority = false, hideDetails = false }) {
   ];
 
   return (
-    <div className="car-card-perspective">
-      <motion.article
-        ref={cardRef}
-        className="car-card"
-        data-hovered={hovered || undefined}
-        onMouseMove={onMove}
-        onMouseEnter={onEnter}
-        onMouseLeave={onLeave}
-        style={{ rotateX, rotateY, scale: lift, transformStyle: 'preserve-3d' }}
-        initial={{ opacity: 0, y: 18 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.42, delay: Math.min(index * 0.035, 0.28), ease: [0.16, 1, 0.3, 1] }}
-      >
+    <div
+      className="car-card-perspective"
+      style={{ '--card-delay': `${Math.min(index * 24, 144)}ms` }}
+    >
+      <article className="car-card">
         {/* ── Media ─────────────────────────────────────────────────── */}
         <div className="car-card-media">
           <OptimizedImage
@@ -135,16 +79,12 @@ function CarCard({ car, index = 0, priority = false, hideDetails = false }) {
             className="car-card-img"
           />
 
-          {/* B2 · Rim light: a 1px bright edge along the top of the frame plus a
-              specular sweep, so a flat press photo reads as studio-lit metal. */}
+          {/* Rim light: a 1px bright edge along the top of the frame plus an
+              inner vignette, so a flat press photo reads as studio-lit metal. */}
           <div className="car-card-rim" aria-hidden="true" />
-          <div className="car-card-sweep" aria-hidden="true" />
 
           {/* Bottom scrim carries the badges' contrast without dimming the car */}
           <div className="car-card-scrim" aria-hidden="true" />
-
-          {/* Pointer-tracked gold glare. mix-blend-mode: screen, GPU only. */}
-          <div className="car-card-glare" aria-hidden="true" />
 
           {car.category && (
             <span className="car-card-badge">{car.category}</span>
@@ -182,7 +122,7 @@ function CarCard({ car, index = 0, priority = false, hideDetails = false }) {
           {car.tagline && <p className="car-card-tagline">{car.tagline}</p>}
 
           <div className="car-specs">
-            {specs.map((s) => <SpecPill key={s.l} label={s.l} value={s.v} active={hovered} />)}
+            {specs.map((s) => <SpecPill key={s.l} label={s.l} value={s.v} />)}
           </div>
 
           <div className="car-card-foot">
@@ -193,14 +133,7 @@ function CarCard({ car, index = 0, priority = false, hideDetails = false }) {
             <div className="car-card-actions">
               {/* Explicit "View Details" next to the price. The stretched link
                   already makes the whole card clickable, but the price is the
-                  place people actually reach for when deciding, and a control
-                  that is visibly a control is worth more than an invisible
-                  hit area. Sits above the stretched link via z-index. */}
-              {/* "View Details" is hidden on the /cars collection grid. The whole
-                  card is already a clickable surface through the stretched link,
-                  so the control is redundant there, and at catalogue column widths
-                  it crowded the primary "Add to Garage" pill and pushed its label
-                  out of view. */}
+                  place people actually reach for when deciding. */}
               {!hideDetails && (
                 <Link
                   to={`/car/${car.id}`}
@@ -235,7 +168,7 @@ function CarCard({ car, index = 0, priority = false, hideDetails = false }) {
             </div>
           </div>
         </div>
-      </motion.article>
+      </article>
     </div>
   );
 }

@@ -8,10 +8,8 @@
    stays compositor-only:
      .car-card         glass pane         → backdrop blur + saturate
      .car-card::before top sheen          → the reflection on a glass surface
-     .car-card-rim    inner top hairline  → reads as a light bar above the car
-     .car-card-sweep  diagonal specular   → light travelling across polished paint
-     .car-card-glare  pointer-tracked    → gold pool following the cursor
-     .car-card-scrim  bottom gradient    → carries badge contrast, not the car
+     .car-card-rim     inner top hairline → reads as a light bar above the car
+     .car-card-scrim   bottom gradient    → carries badge contrast, not the car
 
    Glass is progressive-enhanced: @supports gates the backdrop-filter, and the
    base alpha is chosen to look right on a non-supporting engine too, so the
@@ -19,7 +17,6 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 
 .car-card-perspective {
-  perspective: 1200px;
   height: 100%;
 }
 
@@ -45,10 +42,23 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.12);
   transform-origin: 50% 60%;
   transition:
-    border-color var(--duration-slow) var(--ease-cinematic),
-    box-shadow var(--duration-slow) var(--ease-cinematic),
-    background var(--duration-slow) var(--ease-cinematic);
+    border-color 220ms var(--ease-cinematic),
+    box-shadow 220ms var(--ease-cinematic),
+    background 220ms var(--ease-cinematic);
+  animation: carCardIn 280ms var(--ease-cinematic) both;
+  animation-delay: var(--card-delay, 0ms);
   isolation: isolate;
+}
+
+@keyframes carCardIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 /* Top sheen: a soft vertical reflection, the way light catches the top edge
@@ -70,20 +80,21 @@
   transition: opacity var(--duration-slow) var(--ease-cinematic);
 }
 
-/* Hover is opaque here only as the no-backdrop-filter fallback; the
-   @supports block overrides it to transparent. What the hover actually sells
-   is the border and the glow, not a fill. */
-.car-card[data-hovered] {
-  background: rgba(16, 16, 24, 0.88);
-  border-color: rgba(201, 168, 76, 0.4);
-  box-shadow:
-    0 32px 80px rgba(0, 0, 0, 0.7),
-    0 0 60px rgba(201, 168, 76, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18);
-}
+/* Hover is only a slightly warmer border and a deeper shadow — no movement,
+   no glow bloom. Gated on a fine pointer so touch devices never get stuck in
+   a hover state after a tap. */
+@media (hover: hover) and (pointer: fine) {
+  .car-card:hover {
+    background: rgba(16, 16, 24, 0.88);
+    border-color: rgba(201, 168, 76, 0.35);
+    box-shadow:
+      0 22px 60px rgba(0, 0, 0, 0.58),
+      inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  }
 
-.car-card[data-hovered]::before {
-  opacity: 1;
+  .car-card:hover::before {
+    opacity: 1;
+  }
 }
 
 /* The blur is the glass — and now it is the whole card. With the filter
@@ -92,16 +103,16 @@
    the blur is what keeps the body copy legible over it. */
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
   .car-card,
-  .car-card[data-hovered] {
+  .car-card:hover {
     background: transparent;
   }
   .car-card {
     -webkit-backdrop-filter: blur(18px) saturate(150%);
     backdrop-filter: blur(18px) saturate(150%);
   }
-  .car-card[data-hovered] {
-    -webkit-backdrop-filter: blur(24px) saturate(170%);
-    backdrop-filter: blur(24px) saturate(170%);
+  .car-card:hover {
+    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    backdrop-filter: blur(20px) saturate(160%);
   }
 }
 
@@ -125,15 +136,17 @@
 }
 
 .car-card-img {
-  transition: transform var(--duration-slower) var(--ease-cinematic);
+  transition: transform 320ms var(--ease-cinematic);
 }
 
-.car-card[data-hovered] .car-card-img img {
-  transform: scale(1.055);
+@media (hover: hover) and (pointer: fine) {
+  .car-card:hover .car-card-img img {
+    transform: scale(1.03);
+  }
 }
 
 /* B2 · Rim light — 1px specular edge along the top of the frame. Reads as a
-   softbox above the vehicle rather than a border. */
+   softbox above the vehicle rather than a border. Static on purpose. */
 .car-card-rim {
   position: absolute;
   inset: 0;
@@ -141,44 +154,6 @@
   z-index: 3;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16),
     inset 0 0 60px rgba(0, 0, 0, 0.35);
-  transition: box-shadow var(--duration-slow) var(--ease-cinematic);
-}
-
-.car-card[data-hovered] .car-card-rim {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    inset 0 0 70px rgba(0, 0, 0, 0.3),
-    inset 0 -1px 0 rgba(201, 168, 76, 0.28);
-}
-
-/* Specular sweep — a narrow highlight travelling across the paint on hover.
-   transform-only, so it stays on the compositor. */
-.car-card-sweep {
-  position: absolute;
-  top: -30%;
-  left: -60%;
-  width: 45%;
-  height: 160%;
-  z-index: 3;
-  pointer-events: none;
-  opacity: 0;
-  transform: translateX(0) rotate(14deg);
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.055) 40%,
-    rgba(255, 255, 255, 0.12) 50%,
-    rgba(255, 255, 255, 0.055) 60%,
-    transparent 100%
-  );
-  transition: opacity var(--duration-normal) var(--ease-default);
-}
-
-.car-card[data-hovered] .car-card-sweep {
-  opacity: 1;
-  transform: translateX(320%) rotate(14deg);
-  transition:
-    opacity var(--duration-normal) var(--ease-default),
-    transform 1.1s var(--ease-cinematic);
 }
 
 .car-card-scrim {
@@ -187,29 +162,6 @@
   z-index: 2;
   pointer-events: none;
   background: linear-gradient(to top, rgba(17, 17, 23, 0.95) 0%, rgba(17, 17, 23, 0.28) 42%, transparent 72%);
-}
-
-/* B1 · Pointer-tracked gold pool. --gx/--gy are written to the DOM node by the
-   component on mousemove, so this costs one style write per frame and no React
-   render. mix-blend-mode: screen keeps it GPU-composited. */
-.car-card-glare {
-  position: absolute;
-  inset: 0;
-  z-index: 4;
-  pointer-events: none;
-  opacity: 0;
-  mix-blend-mode: screen;
-  background: radial-gradient(
-    380px circle at var(--gx, 50%) var(--gy, 50%),
-    rgba(201, 168, 76, 0.2) 0%,
-    rgba(244, 208, 63, 0.07) 38%,
-    transparent 68%
-  );
-  transition: opacity var(--duration-slow) var(--ease-default);
-}
-
-.car-card[data-hovered] .car-card-glare {
-  opacity: 1;
 }
 
 /* ── Badges ──────────────────────────────────────────────────────────── */
@@ -263,7 +215,7 @@
 }
 
 .car-card-fav:hover {
-  transform: scale(1.1);
+  transform: scale(1.05);
   color: var(--gold);
   border-color: rgba(201, 168, 76, 0.55);
 }
@@ -341,8 +293,10 @@
   border-radius: var(--card-radius);
 }
 
-.car-card[data-hovered] .car-card-link {
-  color: var(--gold);
+@media (hover: hover) and (pointer: fine) {
+  .car-card:hover .car-card-link {
+    color: var(--gold);
+  }
 }
 
 .car-card-tagline {
@@ -371,12 +325,6 @@
   border: 1px solid rgba(255, 255, 255, 0.06);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
-  transition: all var(--duration-slow) var(--ease-default);
-}
-
-.car-spec[data-active] {
-  background: rgba(201, 168, 76, 0.05);
-  border-color: rgba(201, 168, 76, 0.18);
 }
 
 .car-spec-label {
@@ -403,11 +351,13 @@
   margin-top: auto;
   padding-top: 16px;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
-  transition: border-color var(--duration-slow) var(--ease-default);
+  transition: border-color 220ms var(--ease-default);
 }
 
-.car-card[data-hovered] .car-card-foot {
-  border-top-color: rgba(201, 168, 76, 0.24);
+@media (hover: hover) and (pointer: fine) {
+  .car-card:hover .car-card-foot {
+    border-top-color: rgba(201, 168, 76, 0.2);
+  }
 }
 
 .car-card-actions {
@@ -548,8 +498,8 @@
 }
 
 .car-card-cta:hover {
-  transform: translateY(-1px) scale(1.02);
-  box-shadow: 0 8px 28px rgba(201, 168, 76, 0.42);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 22px rgba(201, 168, 76, 0.36);
 }
 
 .car-card-cta:active {
@@ -586,7 +536,7 @@
    stay translucent over content the user asked not to see through. */
 @media (prefers-reduced-transparency: reduce) {
   .car-card,
-  .car-card[data-hovered] {
+  .car-card:hover {
     background: #12121a;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -598,12 +548,12 @@
 
 /* ── Reduced motion ──────────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
-  /* No sweep, no glare. The card still responds to hover via colour/border. */
-  .car-card-sweep,
-  .car-card-glare {
-    display: none;
+  /* No entrance animation, no image zoom. The card still responds to hover
+     through colour and border, which carry no motion. */
+  .car-card {
+    animation: none;
   }
-  .car-card[data-hovered] .car-card-img img {
+  .car-card:hover .car-card-img img {
     transform: none;
   }
 }
