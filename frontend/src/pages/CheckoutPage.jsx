@@ -103,10 +103,12 @@ export default function CheckoutPage() {
     return () => { alive = false; };
   }, [returnInfo?.state, clearCart]);
 
-  // If cart empty, go back (unless we just completed or are showing a payment result)
+  // If cart empty, go back — but never while we are showing a completed order
+  // or the result of a redirect-based payment, where the cart is cleared on
+  // purpose.
   useEffect(() => {
-    if (receipt || returnInfo || cart.length === 0) return;
-    navigate('/');
+    if (receipt || returnInfo) return;
+    if (cart.length === 0) navigate('/');
   }, [cart, receipt, returnInfo, navigate]);
 
   const goTo = (next) => {
@@ -230,47 +232,66 @@ export default function CheckoutPage() {
     return <SuccessScreen onHome={() => navigate('/')} {...receipt} />;
   }
 
-  const stepContent = (
-    <>
-      {step === 1 && (
-        <PersonalInfoStep
-          data={info}
-          onChange={setInfo}
-          onNext={() => goTo(2)}
-        />
-      )}
-      {step === 2 && (
-        <PaymentStep
-          intent={intent}
-          stripeMode={stripeMode}
-          stripeLoading={stripe === undefined}
-          onRetry={retryIntent}
-          onNext={() => goTo(3)}
-          onBack={() => goTo(1)}
-        />
-      )}
-      {step === 3 && (
-        <ReviewStep
+  const infoStep = step === 1 ? (
+    <PersonalInfoStep
+      data={info}
+      onChange={setInfo}
+      onNext={() => goTo(2)}
+    />
+  ) : null;
+
+  const paymentStep = step >= 2 ? (
+    <PaymentStep
+      intent={intent}
+      info={info}
+      stripeMode={stripeMode}
+      stripeLoading={stripe === undefined}
+      onRetry={retryIntent}
+      onNext={() => goTo(3)}
+      onBack={() => goTo(1)}
+    />
+  ) : null;
+
+  const reviewStep = step === 3 ? (
+    <ReviewStep
+      info={info}
+      cart={cart}
+      subtotal={subtotal}
+      tax={tax}
+      grandTotal={grandTotal}
+      stripeMode={stripeMode}
+      onBack={() => goTo(2)}
+      onConfirm={placeOfflineOrder}
+      confirmSlot={stripeMode ? ({ agreed }) => (
+        <StripeConfirmButton
+          agreed={agreed}
+          clientSecret={intent.clientSecret}
+          orderId={intent.orderId}
           info={info}
-          cart={cart}
-          subtotal={subtotal}
-          tax={tax}
-          grandTotal={grandTotal}
-          stripeMode={stripeMode}
-          onBack={() => goTo(2)}
-          onConfirm={placeOfflineOrder}
-          confirmSlot={stripeMode ? ({ agreed }) => (
-            <StripeConfirmButton
-              agreed={agreed}
-              clientSecret={intent.clientSecret}
-              orderId={intent.orderId}
-              info={info}
-              amount={grandTotal}
-              onSuccess={handlePaid}
-            />
-          ) : null}
+          amount={grandTotal}
+          onSuccess={handlePaid}
         />
-      )}
+      ) : null}
+    />
+  ) : null;
+
+  /* The Payment Element is mounted on step 2 and again — hidden, not
+     unmounted — on step 3. stripe.confirmPayment() requires a mounted Payment
+     Element, and unmounting it would also throw away the card the customer
+     just entered. */
+  const stepContent = stripeMode ? (
+    <>
+      {infoStep}
+      <div style={{ display: step === 2 ? 'block' : 'none' }} aria-hidden={step !== 2}>
+        {paymentStep}
+      </div>
+      {reviewStep}
+    </>
+  ) : (
+    <>
+      {infoStep}
+      {paymentStep}
+      {reviewStep}
     </>
   );
 
@@ -638,7 +659,7 @@ function PersonalInfoStep({ data, onChange, onNext }) {
   const set = (k) => (e) => onChange(prev => ({ ...prev, [k]: e.target.value }));
 
   const isValid = data.firstName && data.lastName && data.email && data.phone
-    && data.address && data.city && data.zip;
+    && data.address && data.city && data.state && data.zip;
 
   return (
     <div>
@@ -673,7 +694,7 @@ function PersonalInfoStep({ data, onChange, onNext }) {
 /* ─────────────────────────────────────────────
    STEP 2 — PAYMENT
 ───────────────────────────────────────────── */
-function PaymentStep({ intent, stripeMode, stripeLoading, onRetry, onNext, onBack }) {
+function PaymentStep({ intent, info, stripeMode, stripeLoading, onRetry, onNext, onBack }) {
   const ready = stripeMode && intent.state === 'ready';
   const creating = intent.state === 'creating' || intent.state === 'idle';
   const errored = stripeMode && intent.state === 'error';
@@ -692,7 +713,28 @@ function PaymentStep({ intent, stripeMode, stripeLoading, onRetry, onNext, onBac
             borderRadius: 16,
             marginBottom: 16,
           }}>
-            <PaymentElement options={{ layout: 'tabs' }} />
+            <PaymentElement
+              options={{
+                layout: 'tabs',
+                // Prefill the element from step 1 so the card form does not ask
+                // for the same country/postcode again. The authoritative billing
+                // details are still sent at confirmation time.
+                defaultValues: {
+                  billingDetails: {
+                    name: `${info.firstName} ${info.lastName}`.trim(),
+                    email: info.email,
+                    phone: info.phone,
+                    address: {
+                      line1: info.address,
+                      city: info.city,
+                      state: info.state,
+                      postal_code: info.zip,
+                      country: info.country || 'US',
+                    },
+                  },
+                },
+              }}
+            />
           </div>
 
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginBottom: 28 }}>

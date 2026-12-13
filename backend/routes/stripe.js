@@ -165,7 +165,11 @@ router.post(
       paymentIntent = await req.stripe.paymentIntents.create({
         amount,
         currency: CURRENCY,
-        automatic_payment_methods: { enabled: true, allow_redirects: "always" },
+        // Cards only: this is a six-figure vehicle purchase, so the extra
+        // "save my details" wallets (Link, Cash App, Amazon Pay) add friction
+        // without helping. Apple Pay and Google Pay still ride on the card
+        // method type and appear automatically on supported devices.
+        payment_method_types: ["card"],
         receipt_email: email,
         description: `1M Motors order ${order._id}`,
         metadata: {
