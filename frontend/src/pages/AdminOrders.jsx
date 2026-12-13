@@ -246,6 +246,29 @@ export default function AdminOrders() {
                         }}>
                           {order.status}
                         </span>
+                        {order.paymentStatus && (
+                          <p style={{
+                            margin: '6px 0 0',
+                            fontSize: 10,
+                            letterSpacing: '1px',
+                            textTransform: 'uppercase',
+                            color: order.paymentStatus === 'paid'
+                              ? '#22c55e'
+                              : order.paymentStatus === 'refunded'
+                                ? '#a855f7'
+                                : order.paymentStatus === 'failed'
+                                  ? '#ef4444'
+                                  : 'rgba(255,255,255,0.35)',
+                          }}>
+                            {order.paymentStatus === 'paid'
+                              ? 'Paid'
+                              : order.paymentStatus === 'refunded'
+                                ? 'Refunded'
+                                : order.paymentStatus === 'failed'
+                                  ? 'Payment failed'
+                                  : 'Unpaid'}
+                          </p>
+                        )}
                       </td>
                       <td style={{ padding: '16px', textAlign: 'center' }}>
                         <select

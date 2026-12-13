@@ -1,7 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Elements, PaymentElement, useStripe, useElements } from '@stripe/react-stripe-js';
 import { useApp } from '../context/AppContext';
 import API_BASE from '../utils/api';
+import { getStripe, STRIPE_APPEARANCE } from '../utils/stripe';
 
 const fmt = (n) =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n);
@@ -23,34 +25,159 @@ export default function CheckoutPage() {
   const { cart, cartTotal, clearCart } = useApp();
   const navigate = useNavigate();
   const [step, setStep] = useState(1);
-  const [done, setDone] = useState(false);
   const [animating, setAnimating] = useState(false);
+  const [receipt, setReceipt] = useState(null);
 
   const [info, setInfo] = useState({
     firstName: '', lastName: '', email: '', phone: '',
     address: '', city: '', state: '', zip: '', country: 'US',
   });
 
-  const [payment, setPayment] = useState({
-    method: 'card',
-    cardNumber: '', cardName: '', expiry: '', cvv: '',
-    bankName: '', accountHolder: '',
+  // undefined while Stripe.js resolves, null when card payment is not configured.
+  const [stripe, setStripe] = useState(undefined);
+  const [intent, setIntent] = useState({
+    state: 'idle', clientSecret: null, orderId: null, paymentIntentId: null,
+    subtotal: null, tax: null, total: null, error: null,
+  });
+  const intentRequestRef = useRef(false);
+
+  // Coming back from a 3-D Secure redirect? The cart is gone after a full page
+  // load, so the payment is resolved from the server and shown on its own screen.
+  const [returnInfo, setReturnInfo] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('payment_intent')
+        ? { state: 'loading' }
+        : null;
+    } catch (err) {
+      return null;
+    }
   });
 
-  const tax = cartTotal * TAX_RATE;
-  const grandTotal = cartTotal + tax;
+  // Server-computed amounts win once the PaymentIntent exists, so what the card
+  // is charged and what the page shows can never drift apart.
+  const subtotal = intent.subtotal != null ? intent.subtotal : cartTotal;
+  const tax = intent.tax != null ? intent.tax : cartTotal * TAX_RATE;
+  const grandTotal = intent.total != null ? intent.total : cartTotal + tax;
+  const stripeMode = Boolean(stripe && intent.state === 'ready' && intent.clientSecret);
 
-  // If cart empty, go back (unless we just completed)
   useEffect(() => {
-    if (!done && cart.length === 0) navigate('/');
-  }, [cart, done, navigate]);
+    let alive = true;
+    getStripe()
+      .then((instance) => { if (alive) setStripe(instance || null); })
+      .catch(() => { if (alive) setStripe(null); });
+    return () => { alive = false; };
+  }, []);
+
+  useEffect(() => {
+    if (returnInfo?.state !== 'loading') return;
+
+    const params = new URLSearchParams(window.location.search);
+    const paymentIntentId = params.get('payment_intent');
+    if (!paymentIntentId) { setReturnInfo(null); return; }
+
+    let alive = true;
+
+    fetch(`${API_BASE}/stripe/payment-intent/${encodeURIComponent(paymentIntentId)}`, { credentials: 'include' })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.message || 'We could not verify this payment.');
+        return data;
+      })
+      .then((data) => {
+        if (!alive) return;
+        setReturnInfo({
+          state: data.status === 'succeeded' ? 'paid' : data.status === 'processing' ? 'processing' : 'failed',
+          total: data.amount / 100,
+          orderId: data.order?.id,
+          card: data.card || null,
+        });
+        clearCart();
+        window.history.replaceState({}, '', window.location.pathname);
+      })
+      .catch((error) => {
+        if (!alive) return;
+        setReturnInfo({ state: 'error', message: error.message });
+        window.history.replaceState({}, '', window.location.pathname);
+      });
+
+    return () => { alive = false; };
+  }, [returnInfo?.state, clearCart]);
+
+  // If cart empty, go back (unless we just completed or are showing a payment result)
+  useEffect(() => {
+    if (receipt || returnInfo || cart.length === 0) return;
+    navigate('/');
+  }, [cart, receipt, returnInfo, navigate]);
 
   const goTo = (next) => {
     setAnimating(true);
     setTimeout(() => { setStep(next); setAnimating(false); }, 300);
   };
 
-  const handleConfirm = async () => {
+  const createIntent = async () => {
+    if (!stripe || intentRequestRef.current) return;
+    intentRequestRef.current = true;
+    setIntent((prev) => ({ ...prev, state: 'creating', error: null }));
+
+    try {
+      const res = await fetch(`${API_BASE}/stripe/create-payment-intent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          items: cart.map((item) => ({
+            id: item.id,
+            name: item.name,
+            brand: item.brand,
+            price: item.price,
+            qty: item.qty,
+            image: item.image,
+          })),
+          customer: { ...info, name: `${info.firstName} ${info.lastName}`.trim() },
+          email: info.email,
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.clientSecret) {
+        throw new Error(data.message || 'We could not start the secure payment session.');
+      }
+
+      setIntent({
+        state: 'ready',
+        clientSecret: data.clientSecret,
+        orderId: data.orderId,
+        paymentIntentId: data.paymentIntentId,
+        subtotal: data.subtotal,
+        tax: data.tax,
+        total: data.total,
+        error: null,
+      });
+    } catch (error) {
+      intentRequestRef.current = false;
+      setIntent((prev) => ({ ...prev, state: 'error', error: error.message }));
+    }
+  };
+
+  useEffect(() => {
+    if (stripe && step >= 2 && cart.length > 0 && intent.state === 'idle') createIntent();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stripe, step, cart.length, intent.state]);
+
+  const retryIntent = () => {
+    intentRequestRef.current = false;
+    setIntent((prev) => ({ ...prev, state: 'idle', error: null }));
+  };
+
+  const handlePaid = (data) => {
+    setReceipt({ ...data, paid: data.paid !== false });
+    clearCart();
+    setAnimating(false);
+  };
+
+  // Card payment is unavailable: still let the customer reserve the car and
+  // settle with the concierge instead of losing the order.
+  const placeOfflineOrder = async () => {
     setAnimating(true);
     try {
       const res = await fetch(`${API_BASE}/orders/checkout`, {
@@ -59,8 +186,9 @@ export default function CheckoutPage() {
         credentials: 'include',
         body: JSON.stringify({
           items: cart,
-          total: Math.round(grandTotal),
+          total: Math.round(grandTotal * 100) / 100,
           status: 'pending',
+          paymentMethod: 'on_delivery',
           customer: {
             name: `${info.firstName} ${info.lastName}`.trim() || undefined,
             email: info.email || undefined,
@@ -68,26 +196,83 @@ export default function CheckoutPage() {
           },
         }),
       });
-      if (res.ok) {
-        setTimeout(() => {
-          setDone(true);
-          clearCart();
-          setAnimating(false);
-        }, 400);
-      } else {
+
+      if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        alert(err.message || 'We could not place your order. Please try again.');
-        setAnimating(false);
+        throw new Error(err.message || 'We could not place your order. Please try again.');
       }
-    } catch (err) {
-      // eslint-disable-next-line no-console
-      console.error('Checkout error:', err);
-      alert('Connection error while placing your order. Please try again.');
+
+      const data = await res.json().catch(() => ({}));
+      setReceipt({ paid: false, method: 'on_delivery', total: grandTotal, orderId: data?.order?._id });
+      clearCart();
+    } catch (error) {
+      alert(error.message || 'Connection error while placing your order. Please try again.');
       setAnimating(false);
     }
   };
 
-  if (done) return <SuccessScreen onHome={() => navigate('/')} total={grandTotal} />;
+  const elementsOptions = useMemo(
+    () => (intent.clientSecret ? { clientSecret: intent.clientSecret, appearance: STRIPE_APPEARANCE } : undefined),
+    [intent.clientSecret]
+  );
+
+  if (returnInfo) {
+    return (
+      <PaymentReturnScreen
+        info={returnInfo}
+        onHome={() => navigate('/')}
+        onRetry={() => navigate('/checkout')}
+      />
+    );
+  }
+
+  if (receipt) {
+    return <SuccessScreen onHome={() => navigate('/')} {...receipt} />;
+  }
+
+  const stepContent = (
+    <>
+      {step === 1 && (
+        <PersonalInfoStep
+          data={info}
+          onChange={setInfo}
+          onNext={() => goTo(2)}
+        />
+      )}
+      {step === 2 && (
+        <PaymentStep
+          intent={intent}
+          stripeMode={stripeMode}
+          stripeLoading={stripe === undefined}
+          onRetry={retryIntent}
+          onNext={() => goTo(3)}
+          onBack={() => goTo(1)}
+        />
+      )}
+      {step === 3 && (
+        <ReviewStep
+          info={info}
+          cart={cart}
+          subtotal={subtotal}
+          tax={tax}
+          grandTotal={grandTotal}
+          stripeMode={stripeMode}
+          onBack={() => goTo(2)}
+          onConfirm={placeOfflineOrder}
+          confirmSlot={stripeMode ? ({ agreed }) => (
+            <StripeConfirmButton
+              agreed={agreed}
+              clientSecret={intent.clientSecret}
+              orderId={intent.orderId}
+              info={info}
+              amount={grandTotal}
+              onSuccess={handlePaid}
+            />
+          ) : null}
+        />
+      )}
+    </>
+  );
 
   return (
     <div style={{
@@ -210,37 +395,20 @@ export default function CheckoutPage() {
           transform: animating ? 'translateY(12px)' : 'translateY(0)',
           transition: 'opacity 0.3s, transform 0.3s',
         }}>
-          {step === 1 && (
-            <PersonalInfoStep
-              data={info}
-              onChange={setInfo}
-              onNext={() => goTo(2)}
-            />
-          )}
-          {step === 2 && (
-            <PaymentStep
-              data={payment}
-              onChange={setPayment}
-              onNext={() => goTo(3)}
-              onBack={() => goTo(1)}
-            />
-          )}
-          {step === 3 && (
-            <ReviewStep
-              info={info}
-              payment={payment}
-              cart={cart}
-              cartTotal={cartTotal}
-              tax={tax}
-              grandTotal={grandTotal}
-              onBack={() => goTo(2)}
-              onConfirm={handleConfirm}
-            />
+          {/* Elements stays mounted between steps 2 and 3 on purpose: the card
+              data entered in the Payment Element lives in this context, so
+              unmounting it would empty the form before confirmation. */}
+          {stripeMode ? (
+            <Elements stripe={stripe} options={elementsOptions}>
+              {stepContent}
+            </Elements>
+          ) : (
+            stepContent
           )}
         </div>
 
         {/* Right — Order Summary */}
-        <OrderSummary cart={cart} cartTotal={cartTotal} tax={tax} grandTotal={grandTotal} />
+        <OrderSummary cart={cart} cartTotal={subtotal} tax={tax} grandTotal={grandTotal} />
       </main>
 
       <style>{`
@@ -505,197 +673,417 @@ function PersonalInfoStep({ data, onChange, onNext }) {
 /* ─────────────────────────────────────────────
    STEP 2 — PAYMENT
 ───────────────────────────────────────────── */
-function PaymentStep({ data, onChange, onNext, onBack }) {
-  const set = (k) => (e) => onChange(prev => ({ ...prev, [k]: e.target.value }));
-
-  const formatCard = (v) => v.replace(/\D/g, '').slice(0, 16).replace(/(.{4})/g, '$1 ').trim();
-  const formatExpiry = (v) => {
-    const digits = v.replace(/\D/g, '').slice(0, 4);
-    return digits.length > 2 ? digits.slice(0, 2) + ' / ' + digits.slice(2) : digits;
-  };
-
-  const isValid = data.method === 'card'
-    ? data.cardNumber.replace(/\s/g, '').length === 16 && data.cardName && data.expiry && data.cvv.length >= 3
-    : data.bankName && data.accountHolder;
+function PaymentStep({ intent, stripeMode, stripeLoading, onRetry, onNext, onBack }) {
+  const ready = stripeMode && intent.state === 'ready';
+  const creating = intent.state === 'creating' || intent.state === 'idle';
+  const errored = stripeMode && intent.state === 'error';
+  const busy = stripeLoading || (stripeMode && creating);
 
   return (
     <div>
-      <SectionHeader icon="◉" title="Payment Details" subtitle="Secure, encrypted payment processing" />
+      <SectionHeader icon="◉" title="Payment Details" subtitle="Encrypted and processed by Stripe. Card details never reach our servers." />
 
-      {/* Method Toggle */}
-      <div style={{
-        display: 'flex', gap: 0,
-        background: 'rgba(255,255,255,0.04)',
-        border: '1px solid rgba(255,255,255,0.08)',
-        borderRadius: 12,
-        padding: 4,
-        marginBottom: 32,
-      }}>
-        {[
-          { value: 'card', label: 'Credit / Debit Card' },
-          { value: 'bank', label: 'Bank Transfer' },
-          { value: 'crypto', label: 'Cryptocurrency' },
-        ].map(opt => (
-          <button
-            key={opt.value}
-            onClick={() => onChange(prev => ({ ...prev, method: opt.value }))}
-            aria-label={opt.label}
-            aria-pressed={data.method === opt.value}
-            style={{
-              flex: 1, padding: '12px 8px',
-              borderRadius: 9, border: 'none', cursor: 'pointer',
-              fontFamily: 'var(--font-ui)', fontSize: 11, fontWeight: 600,
-              letterSpacing: '0.5px', transition: 'all 0.3s',
-              ...(data.method === opt.value ? {
-                background: 'linear-gradient(135deg, rgba(201,168,76,0.2), rgba(201,168,76,0.1))',
-                color: 'var(--gold)',
-                boxShadow: 'inset 0 0 0 1px rgba(201,168,76,0.3)',
-              } : {
-                background: 'transparent',
-                color: 'rgba(255,255,255,0.3)',
-              }),
-            }}
-          >{opt.label}</button>
-        ))}
-      </div>
-
-      {/* Card Form */}
-      {data.method === 'card' && (
-        <div className="checkout-form-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-          <Field
-            label="Card Number" span={2}
-            value={formatCard(data.cardNumber)}
-            onChange={e => onChange(prev => ({ ...prev, cardNumber: e.target.value.replace(/\D/g, '').slice(0, 16) }))}
-            placeholder="4242 4242 4242 4242"
-          />
-          <Field label="Cardholder Name" value={data.cardName} onChange={set('cardName')} placeholder="JOHN DOE" span={2} />
-          <Field
-            label="Expiry Date"
-            value={data.expiry}
-            onChange={e => onChange(prev => ({ ...prev, expiry: formatExpiry(e.target.value) }))}
-            placeholder="MM / YY"
-          />
-          <Field
-            label="CVV / CVC"
-            value={data.cvv}
-            onChange={e => onChange(prev => ({ ...prev, cvv: e.target.value.replace(/\D/g, '').slice(0, 4) }))}
-            placeholder="•••"
-            type="password"
-          />
-          {/* Card art mockup */}
+      {ready && (
+        <>
           <div style={{
-            gridColumn: 'span 2',
-            marginTop: 8,
-            padding: '24px 28px',
+            padding: '22px 24px',
+            background: 'rgba(255,255,255,0.025)',
+            border: '1px solid rgba(255,255,255,0.08)',
             borderRadius: 16,
-            background: 'linear-gradient(135deg, #1a1408, #2a1f0a)',
-            border: '1px solid rgba(201,168,76,0.25)',
-            display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end',
-            boxShadow: '0 20px 60px rgba(0,0,0,0.5), inset 0 1px 0 rgba(201,168,76,0.2)',
-            minHeight: 120,
-            position: 'relative', overflow: 'hidden',
+            marginBottom: 16,
           }}>
-            <div style={{
-              position: 'absolute', top: -30, right: -30,
-              width: 160, height: 160, borderRadius: '50%',
-              background: 'radial-gradient(circle, rgba(201,168,76,0.12) 0%, transparent 70%)',
-            }} />
-            <div>
-              <p style={{
-                fontFamily: 'var(--font-ui)', fontSize: 9, letterSpacing: '3px',
-                color: 'rgba(201,168,76,0.6)', marginBottom: 8,
-              }}>LUXURY MOTORS</p>
-              <p style={{
-                fontFamily: '"Courier New", monospace', fontSize: 16, letterSpacing: '3px',
-                color: 'rgba(255,255,255,0.8)',
-              }}>
-                {(data.cardNumber || '').padEnd(16, '•').replace(/(.{4})/g, '$1 ').trim()}
-              </p>
-            </div>
-            <div style={{ textAlign: 'right' }}>
-              <p style={{ fontSize: 9, color: 'rgba(255,255,255,0.3)', letterSpacing: '2px', fontFamily: 'var(--font-ui)' }}>VALID</p>
-              <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.7)', fontFamily: '"Courier New", monospace', letterSpacing: '2px' }}>
-                {data.expiry || 'MM / YY'}
-              </p>
-            </div>
+            <PaymentElement options={{ layout: 'tabs' }} />
           </div>
-        </div>
-      )}
 
-      {/* Bank Transfer */}
-      {data.method === 'bank' && (
-        <div className="checkout-form-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-          <Field label="Bank Name" value={data.bankName} onChange={set('bankName')} placeholder="Chase, BofA..." span={2} />
-          <Field label="Account Holder" value={data.accountHolder} onChange={set('accountHolder')} placeholder="Full legal name" span={2} />
-          <div style={{
-            gridColumn: 'span 2',
-            padding: '20px 24px',
-            background: 'rgba(201,168,76,0.05)',
-            border: '1px solid rgba(201,168,76,0.15)',
-            borderRadius: 12,
-          }}>
-            <p style={{ fontSize: 11, color: 'rgba(201,168,76,0.9)', fontFamily: 'var(--font-ui)', letterSpacing: '1px', marginBottom: 8 }}>
-              BANK TRANSFER DETAILS
-            </p>
-            <p style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)', lineHeight: 1.8 }}>
-              Our team will send wire transfer instructions to your registered email within 24 hours.
-              Funds must clear before delivery is scheduled.
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginBottom: 28 }}>
+            <span style={{ color: 'var(--gold)', marginTop: 1 }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+              </svg>
+            </span>
+            <p style={{ fontSize: 12, lineHeight: 1.7, color: 'rgba(255,255,255,0.4)', margin: 0 }}>
+              Nothing is charged yet. You confirm the {fmt(intent.total || 0)} total on the next step,
+              and the charge appears on your statement as 1M MOTORS.
             </p>
           </div>
-        </div>
+        </>
       )}
 
-      {/* Crypto */}
-      {data.method === 'crypto' && (
+      {busy && !ready && (
         <div style={{
-          padding: '40px', textAlign: 'center',
-          background: 'rgba(255,255,255,0.02)',
-          border: '1px solid rgba(255,255,255,0.06)',
-          borderRadius: 16,
+          display: 'flex', alignItems: 'center', gap: 12,
+          padding: '24px 0 28px',
+          color: 'rgba(255,255,255,0.45)', fontSize: 13,
         }}>
-          <div style={{
-            width: 48, height: 48, marginBottom: 16, display: 'flex', alignItems: 'center', justifyContent: 'center',
-            background: 'rgba(201,168,76,0.12)', borderRadius: 12, color: 'var(--gold)', margin: '0 auto 16px',
+          <LoadingSpinner light />
+          Preparing the secure payment session...
+        </div>
+      )}
+
+      {errored && (
+        <div style={{
+          padding: '20px 24px',
+          background: 'rgba(239,68,68,0.06)',
+          border: '1px solid rgba(239,68,68,0.3)',
+          borderRadius: 14,
+          marginBottom: 24,
+        }}>
+          <p style={{
+            fontFamily: 'var(--font-ui)', fontSize: 11, letterSpacing: '1.5px',
+            textTransform: 'uppercase', color: '#ef4444', marginBottom: 8,
           }}>
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M12 3v2" /><path d="M12 19v2" /><path d="M5 12H3" /><path d="M21 12h-2" /><path d="m6 6 1.5 1.5" /><path d="m16.5 16.5 1.5 1.5" /><path d="m18 6-1.5 1.5" /><path d="m7.5 16.5 1.5 1.5" /><circle cx="12" cy="12" r="4" /><path d="M12 8a4 4 0 1 0 4 4" />
-            </svg>
-          </div>
-          <p style={{ fontFamily: 'var(--font-display)', fontSize: 18, color: 'rgba(255,255,255,0.8)', marginBottom: 8 }}>
-            Crypto Payment
+            Payment unavailable
           </p>
-          <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.8 }}>
-            We accept BTC, ETH & USDT.<br />
-            A wallet address will be generated after you confirm your order.
+          <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.55)', lineHeight: 1.7, marginBottom: 14 }}>
+            {intent.error || 'We could not reach the payment service.'}
+          </p>
+          <button
+            type="button"
+            onClick={onRetry}
+            style={{
+              padding: '10px 20px',
+              background: 'rgba(201,168,76,0.12)',
+              border: '1px solid rgba(201,168,76,0.35)',
+              borderRadius: 10,
+              color: 'var(--gold)',
+              fontFamily: 'var(--font-ui)',
+              fontSize: 11, fontWeight: 700, letterSpacing: '1px',
+              cursor: 'pointer',
+            }}
+          >
+            TRY AGAIN
+          </button>
+        </div>
+      )}
+
+      {!stripeMode && !stripeLoading && intent.state !== 'creating' && (
+        <div style={{
+          padding: '22px 24px',
+          background: 'rgba(201,168,76,0.05)',
+          border: '1px solid rgba(201,168,76,0.2)',
+          borderRadius: 14,
+          marginBottom: 24,
+        }}>
+          <p style={{
+            fontFamily: 'var(--font-ui)', fontSize: 11, letterSpacing: '1.5px',
+            textTransform: 'uppercase', color: 'var(--gold)', marginBottom: 8,
+          }}>
+            Pay on delivery
+          </p>
+          <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.55)', lineHeight: 1.8, margin: 0 }}>
+            Card payment is not available right now. Continue to reserve this vehicle and our concierge
+            team will contact you to arrange payment and delivery. No charge is made now.
           </p>
         </div>
       )}
 
       <StepFooter>
         <BackButton onClick={onBack} />
-        <NextButton onClick={onNext} disabled={!isValid}>
-          Review Order →
+        <NextButton onClick={onNext} disabled={busy || errored}>
+          Review Order
         </NextButton>
       </StepFooter>
     </div>
   );
 }
 
+function StripeConfirmButton({ agreed, clientSecret, orderId, info, amount, onSuccess }) {
+  const stripe = useStripe();
+  const elements = useElements();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+
+  const handleClick = async () => {
+    if (!stripe || !elements || !clientSecret || loading) return;
+
+    setLoading(true);
+    setError(null);
+
+    // Validate the Payment Element before charging; this is what surfaces an
+    // incomplete card number as a field-level error instead of a failed intent.
+    const { error: submitError } = await elements.submit();
+    if (submitError) {
+      setError(submitError.message || 'Please complete your payment details.');
+      setLoading(false);
+      return;
+    }
+
+    const { error: confirmError, paymentIntent } = await stripe.confirmPayment({
+      elements,
+      clientSecret,
+      confirmParams: {
+        // Required for payment methods that need a redirect (3-D Secure, banks).
+        return_url: `${window.location.origin}/checkout`,
+        receipt_email: info.email || undefined,
+        payment_method_data: {
+          billing_details: {
+            name: `${info.firstName} ${info.lastName}`.trim() || undefined,
+            email: info.email || undefined,
+            phone: info.phone || undefined,
+            address: {
+              line1: info.address || undefined,
+              city: info.city || undefined,
+              state: info.state || undefined,
+              postal_code: info.zip || undefined,
+              country: info.country || 'US',
+            },
+          },
+        },
+      },
+      redirect: 'if_required',
+    });
+
+    if (confirmError) {
+      setError(confirmError.message || 'Your payment could not be confirmed.');
+      setLoading(false);
+      return;
+    }
+
+    if (!paymentIntent) {
+      setError('Your payment is still being processed. Please check your email in a moment.');
+      setLoading(false);
+      return;
+    }
+
+    // Reconcile with our own records. This also marks the order paid when the
+    // webhook has not been configured (for example in local development).
+    try {
+      const res = await fetch(`${API_BASE}/stripe/payment-intent/${paymentIntent.id}`, { credentials: 'include' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || 'Receipt unavailable.');
+
+      onSuccess({
+        orderId: data.order?.id || orderId,
+        total: data.amount / 100,
+        card: data.card || null,
+        paid: data.status === 'succeeded' || data.status === 'processing',
+        processing: data.status === 'processing',
+      });
+    } catch (err) {
+      // The card was charged even if our receipt lookup failed.
+      onSuccess({ orderId, total: amount, card: null, paid: true });
+    }
+  };
+
+  return (
+    <div style={{ flex: 1 }}>
+      <button
+        type="button"
+        onClick={handleClick}
+        disabled={!agreed || loading || !stripe}
+        aria-label={`Confirm purchase of ${fmt(amount)}`}
+        style={{
+          width: '100%',
+          padding: '16px 32px',
+          background: agreed && !loading
+            ? 'linear-gradient(135deg, #c9a84c, #e8c84a)'
+            : 'rgba(255,255,255,0.06)',
+          border: 'none', borderRadius: 12,
+          color: agreed && !loading ? '#080808' : 'rgba(255,255,255,0.2)',
+          fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 700,
+          letterSpacing: '2px', textTransform: 'uppercase',
+          cursor: agreed && !loading ? 'pointer' : 'not-allowed',
+          transition: 'all 0.3s',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
+          boxShadow: agreed && !loading ? '0 0 40px rgba(201,168,76,0.3)' : 'none',
+        }}
+      >
+        {loading ? (
+          <>
+            <LoadingSpinner />
+            Confirming payment...
+          </>
+        ) : (
+          `Confirm Purchase - ${fmt(amount)}`
+        )}
+      </button>
+      {error && (
+        <p role="alert" style={{
+          margin: '10px 0 0', fontSize: 12, lineHeight: 1.6,
+          color: '#ff8a8a', textAlign: 'center',
+        }}>
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function PaymentReturnScreen({ info, onHome, onRetry }) {
+  const state = info?.state || 'loading';
+
+  const copy = {
+    loading: {
+      eyebrow: 'Verifying payment',
+      title: 'Checking with your bank',
+      body: 'This takes a few seconds. Please keep this page open.',
+      tone: 'var(--gold)',
+    },
+    paid: {
+      eyebrow: 'Payment received',
+      title: 'Your Vehicle is Reserved',
+      body: 'Your payment was confirmed and a receipt has been emailed to you. Our concierge team will be in touch within 24 hours.',
+      tone: 'var(--gold)',
+    },
+    processing: {
+      eyebrow: 'Payment processing',
+      title: 'Almost There',
+      body: 'Your bank is still clearing the payment. We will email you as soon as it settles.',
+      tone: 'var(--gold)',
+    },
+    failed: {
+      eyebrow: 'Payment not completed',
+      title: 'No Charge Was Made',
+      body: 'The payment did not go through. You can try again with another card or payment method.',
+      tone: '#ef4444',
+    },
+    error: {
+      eyebrow: 'Payment status unknown',
+      title: 'We Could Not Verify It',
+      body: info?.message || 'Please check your email or contact our concierge team before trying again.',
+      tone: '#ef4444',
+    },
+  }[state] || {
+    eyebrow: 'Payment status unknown',
+    title: 'We Could Not Verify It',
+    body: 'Please contact our concierge team.',
+    tone: '#ef4444',
+  };
+
+  const succeeded = state === 'paid' || state === 'processing';
+
+  return (
+    <div style={{
+      minHeight: '100vh',
+      background: 'var(--black, #08080b)',
+      display: 'flex', flexDirection: 'column',
+      alignItems: 'center', justifyContent: 'center',
+      textAlign: 'center', padding: '40px',
+      position: 'relative', overflow: 'hidden',
+    }}>
+      <div style={{
+        position: 'absolute', inset: 0, pointerEvents: 'none',
+        background: 'radial-gradient(ellipse 60% 60% at 50% 50%, rgba(201,168,76,0.08) 0%, transparent 70%)',
+      }} />
+
+      <div style={{ position: 'relative', zIndex: 10, maxWidth: 520 }}>
+        <div style={{
+          width: 88, height: 88, borderRadius: '50%', margin: '0 auto 28px',
+          background: 'linear-gradient(135deg, rgba(201,168,76,0.16), rgba(201,168,76,0.04))',
+          border: `2px solid ${state === 'failed' || state === 'error' ? 'rgba(239,68,68,0.5)' : 'rgba(201,168,76,0.4)'}`,
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          boxShadow: '0 0 60px rgba(201,168,76,0.16)',
+        }}>
+          {state === 'loading' ? (
+            <span style={{ display: 'flex', color: 'var(--gold)' }}><LoadingSpinner light /></span>
+          ) : succeeded ? (
+            <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="var(--gold)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M20 6 9 17l-5-5" />
+            </svg>
+          ) : (
+            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18" /><path d="m6 6 12 12" />
+            </svg>
+          )}
+        </div>
+
+        <p style={{
+          fontFamily: 'var(--font-ui)', fontSize: 10, letterSpacing: '4px',
+          textTransform: 'uppercase', color: copy.tone, marginBottom: 14,
+        }}>
+          {copy.eyebrow}
+        </p>
+
+        <h1 style={{
+          fontFamily: 'var(--font-display)', fontSize: 38, fontWeight: 700,
+          color: 'rgba(255,255,255,0.95)', lineHeight: 1.15, marginBottom: 16,
+        }}>
+          {copy.title}
+        </h1>
+
+        <p style={{ fontSize: 15, color: 'rgba(255,255,255,0.45)', lineHeight: 1.8, marginBottom: 20 }}>
+          {copy.body}
+        </p>
+
+        {info?.total != null && (
+          <p style={{
+            fontFamily: 'var(--font-display)', fontSize: 24, fontWeight: 700, marginBottom: 8,
+            background: 'linear-gradient(135deg, var(--gold), #e8c84a)',
+            WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text',
+          }}>
+            {fmt(info.total)} {succeeded ? 'Paid' : 'Not Charged'}
+          </p>
+        )}
+
+        {info?.orderId && (
+          <p style={{ fontFamily: 'var(--font-ui)', fontSize: 11, letterSpacing: '2px', color: 'rgba(255,255,255,0.3)', marginBottom: 8 }}>
+            ORDER #{String(info.orderId).slice(-8).toUpperCase()}
+          </p>
+        )}
+
+        {info?.card?.last4 && (
+          <p style={{ fontFamily: 'var(--font-ui)', fontSize: 11, letterSpacing: '1.5px', color: 'rgba(255,255,255,0.3)', marginBottom: 8, textTransform: 'uppercase' }}>
+            {info.card.brand} ending {info.card.last4}
+          </p>
+        )}
+
+        {state !== 'loading' && (
+          <div style={{ marginTop: 32, display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
+            {!succeeded && (
+              <button
+                onClick={onRetry}
+                style={{
+                  padding: '15px 36px',
+                  background: 'linear-gradient(135deg, #c9a84c, #e8c84a)',
+                  border: 'none', borderRadius: 12,
+                  color: '#080808', fontFamily: 'var(--font-ui)',
+                  fontSize: 12, fontWeight: 700, letterSpacing: '2px', textTransform: 'uppercase',
+                  cursor: 'pointer',
+                }}
+              >
+                Try Again
+              </button>
+            )}
+            <button
+              onClick={onHome}
+              style={{
+                padding: '15px 36px',
+                background: succeeded ? 'linear-gradient(135deg, #c9a84c, #e8c84a)' : 'transparent',
+                border: succeeded ? 'none' : '1px solid rgba(255,255,255,0.15)',
+                borderRadius: 12,
+                color: succeeded ? '#080808' : 'rgba(255,255,255,0.6)',
+                fontFamily: 'var(--font-ui)',
+                fontSize: 12, fontWeight: 700, letterSpacing: '2px', textTransform: 'uppercase',
+                cursor: 'pointer',
+              }}
+            >
+              Explore Vehicles
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+
 /* ─────────────────────────────────────────────
    STEP 3 — REVIEW
 ───────────────────────────────────────────── */
-function ReviewStep({ info, payment, cart, cartTotal, tax, grandTotal, onBack, onConfirm }) {
+function ReviewStep({ info, cart, subtotal, tax, grandTotal, stripeMode, onBack, onConfirm, confirmSlot }) {
   const [agreed, setAgreed] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
+    if (loading) return;
     setLoading(true);
-    setTimeout(() => { onConfirm(); }, 1800);
+    try {
+      await onConfirm();
+    } finally {
+      setLoading(false);
+    }
   };
-
-  const maskedCard = payment.cardNumber
-    ? '•••• •••• •••• ' + payment.cardNumber.slice(-4)
-    : '—';
 
   return (
     <div>
@@ -711,9 +1099,11 @@ function ReviewStep({ info, payment, cart, cartTotal, tax, grandTotal, onBack, o
 
       {/* Payment Summary */}
       <ReviewCard title="Payment Method">
-        <ReviewRow label="Method" value={payment.method === 'card' ? 'Credit / Debit Card' : payment.method === 'bank' ? 'Bank Transfer' : 'Cryptocurrency'} />
-        {payment.method === 'card' && <ReviewRow label="Card" value={maskedCard} />}
-        {payment.method === 'card' && <ReviewRow label="Cardholder" value={payment.cardName} />}
+        <ReviewRow label="Method" value={stripeMode ? 'Card / Bank - secured by Stripe' : 'Pay on Delivery'} />
+        <ReviewRow label="Billing Email" value={info.email} />
+        {!stripeMode && (
+          <ReviewRow label="Notice" value="No charge is made now; payment is arranged on delivery." />
+        )}
       </ReviewCard>
 
       {/* Total */}
@@ -726,7 +1116,7 @@ function ReviewStep({ info, payment, cart, cartTotal, tax, grandTotal, onBack, o
       }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
           <span style={{ fontSize: 13, color: 'rgba(255,255,255,0.4)', fontFamily: 'var(--font-ui)' }}>Subtotal</span>
-          <span style={{ fontSize: 13, color: 'rgba(255,255,255,0.6)' }}>{fmt(cartTotal)}</span>
+          <span style={{ fontSize: 13, color: 'rgba(255,255,255,0.6)' }}>{fmt(subtotal)}</span>
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
           <span style={{ fontSize: 13, color: 'rgba(255,255,255,0.4)', fontFamily: 'var(--font-ui)' }}>Tax</span>
@@ -784,34 +1174,36 @@ function ReviewStep({ info, payment, cart, cartTotal, tax, grandTotal, onBack, o
 
       <StepFooter>
         <BackButton onClick={onBack} />
-        <button
-          onClick={handleConfirm}
-          disabled={!agreed || loading}
-          aria-label={`Confirm purchase of ${fmt(grandTotal)}`}
-          style={{
-            flex: 1, padding: '16px 32px',
-            background: agreed && !loading
-              ? 'linear-gradient(135deg, #c9a84c, #e8c84a)'
-              : 'rgba(255,255,255,0.06)',
-            border: 'none', borderRadius: 12,
-            color: agreed && !loading ? '#080808' : 'rgba(255,255,255,0.2)',
-            fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 700,
-            letterSpacing: '2px', textTransform: 'uppercase',
-            cursor: agreed && !loading ? 'pointer' : 'not-allowed',
-            transition: 'all 0.3s',
-            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
-            boxShadow: agreed && !loading ? '0 0 40px rgba(201,168,76,0.3)' : 'none',
-          }}
-        >
-          {loading ? (
-            <>
-              <LoadingSpinner />
-              Processing…
-            </>
-          ) : (
-            `Confirm Purchase · ${fmt(grandTotal)}`
-          )}
-        </button>
+        {confirmSlot ? confirmSlot({ agreed, loading }) : (
+          <button
+            onClick={handleConfirm}
+            disabled={!agreed || loading}
+            aria-label={`Confirm purchase of ${fmt(grandTotal)}`}
+            style={{
+              flex: 1, padding: '16px 32px',
+              background: agreed && !loading
+                ? 'linear-gradient(135deg, #c9a84c, #e8c84a)'
+                : 'rgba(255,255,255,0.06)',
+              border: 'none', borderRadius: 12,
+              color: agreed && !loading ? '#080808' : 'rgba(255,255,255,0.2)',
+              fontFamily: 'var(--font-ui)', fontSize: 12, fontWeight: 700,
+              letterSpacing: '2px', textTransform: 'uppercase',
+              cursor: agreed && !loading ? 'pointer' : 'not-allowed',
+              transition: 'all 0.3s',
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
+              boxShadow: agreed && !loading ? '0 0 40px rgba(201,168,76,0.3)' : 'none',
+            }}
+          >
+            {loading ? (
+              <>
+                <LoadingSpinner />
+                Processing...
+              </>
+            ) : (
+              `Place Order - ${fmt(grandTotal)}`
+            )}
+          </button>
+        )}
       </StepFooter>
     </div>
   );
@@ -820,9 +1212,15 @@ function ReviewStep({ info, payment, cart, cartTotal, tax, grandTotal, onBack, o
 /* ─────────────────────────────────────────────
    SUCCESS SCREEN
 ───────────────────────────────────────────── */
-function SuccessScreen({ onHome, total }) {
+function SuccessScreen({ onHome, total, paid = true, processing = false, orderId, card }) {
   const [visible, setVisible] = useState(false);
   useEffect(() => { setTimeout(() => setVisible(true), 100); }, []);
+
+  const eyebrow = paid ? (processing ? 'Payment Processing' : 'Payment Received') : 'Order Placed';
+  const body = paid
+    ? 'Thank you for your purchase. A receipt has been emailed to you and our concierge team will contact you within 24 hours to coordinate delivery.'
+    : 'Your vehicle is reserved. No payment has been taken - our concierge team will contact you within 24 hours to arrange payment and delivery.';
+  const amountLabel = paid ? (processing ? 'Clearing' : 'Paid') : 'Due on Delivery';
 
   return (
     <div style={{
@@ -862,7 +1260,7 @@ function SuccessScreen({ onHome, total }) {
         <p style={{
           fontFamily: 'var(--font-ui)', fontSize: 10, letterSpacing: '4px',
           textTransform: 'uppercase', color: 'var(--gold)', marginBottom: 16,
-        }}>Order Confirmed</p>
+        }}>{eyebrow}</p>
 
         <h1 style={{
           fontFamily: 'var(--font-display)', fontSize: 44, fontWeight: 700,
@@ -874,20 +1272,38 @@ function SuccessScreen({ onHome, total }) {
         <p style={{
           fontSize: 15, color: 'rgba(255,255,255,0.4)', lineHeight: 1.8, marginBottom: 12,
         }}>
-          Thank you for your purchase. A confirmation has been sent to your email.
-          Our concierge team will contact you within 24 hours to coordinate delivery.
+          {body}
         </p>
 
         <p style={{
           fontFamily: 'var(--font-display)', fontSize: 28, fontWeight: 700,
-          marginBottom: 40,
+          marginBottom: 12,
           background: 'linear-gradient(135deg, var(--gold), #e8c84a)',
           WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text',
-        }}>{fmt(total)} Authorized</p>
+        }}>{fmt(total)} {amountLabel}</p>
+
+        {orderId && (
+          <p style={{
+            fontFamily: 'var(--font-ui)', fontSize: 11, letterSpacing: '2px',
+            color: 'rgba(255,255,255,0.3)', marginBottom: 6,
+          }}>
+            ORDER #{String(orderId).slice(-8).toUpperCase()}
+          </p>
+        )}
+
+        {card?.last4 && (
+          <p style={{
+            fontFamily: 'var(--font-ui)', fontSize: 11, letterSpacing: '1.5px',
+            color: 'rgba(255,255,255,0.3)', marginBottom: 6, textTransform: 'uppercase',
+          }}>
+            {card.brand} ending {card.last4}
+          </p>
+        )}
 
         <button
           onClick={onHome}
           style={{
+            marginTop: 28,
             padding: '16px 48px',
             background: 'linear-gradient(135deg, #c9a84c, #e8c84a)',
             border: 'none', borderRadius: 12,
@@ -905,6 +1321,7 @@ function SuccessScreen({ onHome, total }) {
     </div>
   );
 }
+
 
 /* ─────────────────────────────────────────────
    SHARED HELPERS
@@ -1049,12 +1466,12 @@ function BackButton({ onClick }) {
   );
 }
 
-function LoadingSpinner() {
+function LoadingSpinner({ light = false }) {
   return (
     <div style={{
       width: 16, height: 16, borderRadius: '50%',
-      border: '2px solid rgba(0,0,0,0.2)',
-      borderTopColor: '#080808',
+      border: `2px solid ${light ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.2)'}`,
+      borderTopColor: light ? 'var(--gold)' : '#080808',
       animation: 'spin 0.7s linear infinite',
     }} />
   );

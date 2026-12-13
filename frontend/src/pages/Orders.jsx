@@ -190,6 +190,16 @@ export default function Orders() {
                         background: `${STATUS_COLORS[order.status] || '#C9A84C'}1a`,
                         border: `1px solid ${STATUS_COLORS[order.status] || '#C9A84C'}40`,
                       }}>{order.status || 'pending'}</span>
+                      {order.paymentStatus && order.paymentStatus !== 'unpaid' && (
+                        <p style={{
+                          margin: '6px 0 0',
+                          fontFamily: 'var(--font-ui)', fontSize: 10, fontWeight: 700,
+                          letterSpacing: '1.5px', textTransform: 'uppercase',
+                          color: order.paymentStatus === 'paid' ? '#22c55e' : order.paymentStatus === 'refunded' ? '#a855f7' : '#ef4444',
+                        }}>
+                          {order.paymentStatus === 'paid' ? 'Payment received' : order.paymentStatus === 'refunded' ? 'Refunded' : 'Payment failed'}
+                        </p>
+                      )}
                     </div>
                   </div>
 

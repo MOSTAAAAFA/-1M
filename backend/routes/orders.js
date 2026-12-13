@@ -1,31 +1,14 @@
 const express = require("express");
 const router = express.Router();
-const jwt = require("jsonwebtoken");
 const Order = require("../models/Order");
 const Activity = require("../models/Activity");
+const softAuth = require("../middleware/softAuth");
 const { awardOrderPoints } = require("../services/loyaltyService");
-
-// Soft auth: populate req.user if a valid token exists, never block guests.
-const softAuth = (req, res, next) => {
-  let token = req.cookies?.auth_token;
-  if (!token && req.headers.authorization && req.headers.authorization.startsWith("Bearer ")) {
-    token = req.headers.authorization.split(" ")[1];
-  }
-  if (token) {
-    try {
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
-      if (decoded) req.user = decoded;
-    } catch (err) {
-      /* ignore invalid token */
-    }
-  }
-  next();
-};
 
 // 🟢 CREATE ORDER (Checkout)
 router.post("/checkout", softAuth, async (req, res) => {
   try {
-    const { items, total, customer, status } = req.body;
+    const { items, total, customer, status, paymentMethod } = req.body;
 
     // validation
     if (!items || !Array.isArray(items) || items.length === 0) {
@@ -56,6 +39,7 @@ router.post("/checkout", softAuth, async (req, res) => {
       items: normalizedItems,
       total,
       status: status || "pending",
+      paymentMethod: paymentMethod || undefined,
       customer: customer || {},
     });
 

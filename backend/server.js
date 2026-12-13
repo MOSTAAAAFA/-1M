@@ -20,6 +20,7 @@ const adminRoutes = require("./routes/admin");
 const settingsRoutes = require("./routes/settings");
 const ttsRoutes = require("./routes/tts");
 const voiceRoutes = require("./routes/voice");
+const stripeRoutes = require("./routes/stripe");
 
 const { errorHandler, notFound } = require("./middleware/errorHandler");
 const { chatWithTools } = require("./services/chatService");
@@ -45,6 +46,14 @@ app.use(helmet({
 }));
 
 // 🟢 Middleware
+// Stripe signs the raw request body, so the webhook has to be registered
+// before the global JSON parser rewrites it. Everything else stays parsed.
+app.post(
+  "/api/v1/stripe/webhook",
+  express.raw({ type: "application/json" }),
+  stripeRoutes.webhookHandler
+);
+
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 app.use(cookieParser());
@@ -179,6 +188,7 @@ app.use("/api/v1/loyalty", ensureDB, loyaltyRoutes);
 app.use("/api/v1/activities", ensureDB, activityRoutes);
 app.use("/api/v1/settings", ensureDB, settingsRoutes);
 app.use("/api/v1/admin", ensureDB, adminRoutes);
+app.use("/api/v1/stripe", ensureDB, stripeRoutes.router);
 app.use("/api/v1", ttsRoutes);
 app.use("/api/v1", voiceRoutes);
 
